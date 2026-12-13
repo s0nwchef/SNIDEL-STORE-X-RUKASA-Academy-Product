@@ -1,0 +1,100 @@
+package com.snidel.store.order.repository;
+
+import com.snidel.store.order.domain.OrderStatus;
+import com.snidel.store.order.entity.Order;
+import com.snidel.store.payment.domain.PaymentStatus;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+public interface OrderRepository extends JpaRepository<Order, Long> {
+
+    Optional<Order> findByOrderCode(String orderCode);
+
+    boolean existsByOrderCode(String orderCode);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.orderCode = :orderCode")
+    Optional<Order> findByOrderCodeForUpdate(@Param("orderCode") String orderCode);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id")
+    Optional<Order> findByIdForUpdate(@Param("id") Long id);
+
+    Optional<Order> findByUserIdAndIdempotencyKey(Long userId, String idempotencyKey);
+
+    Optional<Order> findByGuestEmailAndIdempotencyKey(String guestEmail, String idempotencyKey);
+
+    Page<Order> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);
+
+    Page<Order> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, OrderStatus status, Pageable pageable);
+
+    @Query("""
+            SELECT o FROM Order o
+            WHERE (:status IS NULL OR o.status = :status)
+              AND (:paymentStatus IS NULL OR o.paymentStatus = :paymentStatus)
+            ORDER BY o.createdAt DESC
+            """)
+    Page<Order> findAdminOrders(
+            @Param("status") OrderStatus status,
+            @Param("paymentStatus") PaymentStatus paymentStatus,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT o.id FROM Order o
+            WHERE o.status = com.snidel.store.order.domain.OrderStatus.PENDING
+              AND o.paymentMethod = com.snidel.store.payment.domain.PaymentMethod.SEPAY
+              AND o.paymentStatus = com.snidel.store.payment.domain.PaymentStatus.UNPAID
+              AND o.paymentExpiresAt IS NOT NULL
+              AND o.paymentExpiresAt < :now
+            """)
+    List<Long> findExpiredSePayOrderIds(@Param("now") Instant now);
+
+    @Query("""
+            SELECT o.id FROM Order o
+            WHERE o.status = com.snidel.store.order.domain.OrderStatus.PENDING
+              AND o.paymentMethod = com.snidel.store.payment.domain.PaymentMethod.COD
+              AND o.createdAt < :cutoff
+            """)
+    List<Long> findStaleCodOrderIds(@Param("cutoff") Instant cutoff);
+
+    @Query("""
+            SELECT COALESCE(SUM(o.totalAmount), 0)
+            FROM Order o
+            WHERE o.status = com.snidel.store.order.domain.OrderStatus.COMPLETED
+              AND (:from IS NULL OR o.createdAt >= :from)
+              AND (:to IS NULL OR o.createdAt <= :to)
+            """)
+    BigDecimal sumCompletedRevenue(@Param("from") Instant from, @Param("to") Instant to);
+
+    @Query("""
+            SELECT COUNT(o)
+            FROM Order o
+            WHERE (:from IS NULL OR o.createdAt >= :from)
+              AND (:to IS NULL OR o.createdAt <= :to)
+            """)
+    long countOrdersInRange(@Param("from") Instant from, @Param("to") Instant to);
+
+    @Query("""
+            SELECT COUNT(o)
+            FROM Order o
+            WHERE o.status = :status
+              AND (:from IS NULL OR o.createdAt >= :from)
+              AND (:to IS NULL OR o.createdAt <= :to)
+            """)
+    long countOrdersByStatusInRange(
+            @Param("status") OrderStatus status,
+            @Param("from") Instant from,
+            @Param("to") Instant to
+    );
+}

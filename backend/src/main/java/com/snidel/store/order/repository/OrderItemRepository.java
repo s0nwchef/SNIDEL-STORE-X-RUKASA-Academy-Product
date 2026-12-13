@@ -1,0 +1,40 @@
+package com.snidel.store.order.repository;
+
+import com.snidel.store.order.dto.response.TopSellingProductResponse;
+import com.snidel.store.order.entity.OrderItem;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+
+public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
+
+    List<OrderItem> findByOrderIdOrderByIdAsc(Long orderId);
+
+    List<OrderItem> findByOrderIdIn(Collection<Long> orderIds);
+
+    @Query("""
+            SELECT new com.snidel.store.order.dto.response.TopSellingProductResponse(
+                oi.productId,
+                MAX(oi.productNameSnapshot),
+                CAST(SUM(oi.quantity) AS int),
+                COALESCE(SUM(oi.lineTotal), 0)
+            )
+            FROM OrderItem oi
+            JOIN Order o ON o.id = oi.orderId
+            WHERE o.status = com.snidel.store.order.domain.OrderStatus.COMPLETED
+              AND (:from IS NULL OR o.createdAt >= :from)
+              AND (:to IS NULL OR o.createdAt <= :to)
+            GROUP BY oi.productId
+            ORDER BY SUM(oi.quantity) DESC
+            """)
+    List<TopSellingProductResponse> findTopSellingProducts(
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            Pageable pageable
+    );
+}

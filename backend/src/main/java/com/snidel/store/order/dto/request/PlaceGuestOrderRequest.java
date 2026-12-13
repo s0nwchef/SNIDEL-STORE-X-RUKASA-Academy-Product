@@ -1,0 +1,44 @@
+package com.snidel.store.order.dto.request;
+
+import com.snidel.store.payment.domain.PaymentMethod;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import java.util.List;
+
+public record PlaceGuestOrderRequest(
+        @NotBlank(message = "Email khách hàng không được để trống.")
+        @Email(message = "Email không hợp lệ.")
+        @Size(max = 255, message = "Email tối đa 255 ký tự.")
+        String guestEmail,
+
+        @NotBlank(message = "Số điện thoại khách hàng không được để trống.")
+        @Size(min = 8, max = 20, message = "Số điện thoại phải từ 8 đến 20 ký tự.")
+        String guestPhone,
+
+        @NotBlank(message = "Tên người nhận không được để trống.")
+        @Size(max = 150, message = "Tên người nhận tối đa 150 ký tự.")
+        String recipientName,
+
+        @NotBlank(message = "Số điện thoại người nhận không được để trống.")
+        @Size(min = 8, max = 20, message = "Số điện thoại người nhận phải từ 8 đến 20 ký tự.")
+        String recipientPhone,
+
+        @NotBlank(message = "Địa chỉ giao hàng không được để trống.")
+        @Size(max = 500, message = "Địa chỉ giao hàng tối đa 500 ký tự.")
+        String shippingAddress,
+
+        @NotNull(message = "Phương thức thanh toán không được để trống.")
+        PaymentMethod paymentMethod,
+
+        @Size(max = 500, message = "Ghi chú tối đa 500 ký tự.")
+        String note,
+
+        @NotEmpty(message = "Danh sách sản phẩm không được để trống.")
+        List<@Valid GuestOrderItemInput> items
+) {
+}
