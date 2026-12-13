@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ivory: #FAF7F2;
+  --cream: #F3EDE4;
+  --beige: #EAE1D5;
+  --greige: #D4C9BC;
+  --mocha: #7A6658;
+  --charcoal: #1F1B1A;
+  --blush: #EBC8CF;
+  --lavender: #DDD4EC;
+  --sky: #CBDCE8;
+  --mint: #CDE0D5;
+}
