@@ -1,0 +1,19 @@
+package com.snidel.store.identity.api;
+
+import com.snidel.store.identity.domain.UserRole;
+import com.snidel.store.identity.domain.UserStatus;
+import com.snidel.store.identity.dto.response.UserProfileResponse;
+import com.snidel.store.shared.dto.PageResponse;
+
+import java.util.Optional;
+
+public interface IdentityApi {
+
+    AuthenticatedUser requireActiveUser(String firebaseUid);
+
+    Optional<AddressSnapshot> findAddressSnapshot(Long userId, Long addressId);
+
+    PageResponse<UserProfileResponse> listUsers(UserRole role, UserStatus status, int page, int size);
+
+    UserProfileResponse adminUpdateUser(String actorFirebaseUid, Long targetUserId, UserRole role, UserStatus status);
+}
