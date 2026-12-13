@@ -1,0 +1,22 @@
+# Nested independent repositories (do not track as gitlinks)
+snidel-asa-ruka/
+store-app/
+
+# Secrets & local environment files
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Build & IDE artifacts
+backend/target/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local session notes
+SESSION_HANDOFF.md

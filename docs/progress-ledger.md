@@ -1,0 +1,47 @@
+# Progress Ledger — SNIDEL × ASA & RUKA Store (BE & DB)
+
+> Cập nhật theo từng slice dọc để không mất dấu ngữ cảnh qua các phiên làm việc.
+
+---
+
+## 1. Quyết định kiến trúc đã chốt (từ Pharita)
+
+| Hạng mục | Quyết định | Tài liệu |
+|---|---|---|
+| Kiến trúc BE | Modular Monolith (`com.snidel.store`), package-by-feature (8 module, đồ thị DAG không chu trình) | [ADR-0001](./adr/0001-modular-monolith-architecture.md) |
+| Xác thực | **Cách B:** Firebase Auth (Email + Google) + Spring Security Resource Server + MySQL `users` (gộp đơn guest ở mọi `/auth/sync` khi `email_verified == true`) | [ADR-0002](./adr/0002-firebase-auth-with-mysql-users.md) |
+| Thanh toán | `COD` + **SePay Payment Gateway Sandbox** (HMAC-SHA256 + IPN `SELECT ... FOR UPDATE` + `DuplicateKeyException` + TTL hết hạn + Retry + Hàng đợi & giới hạn hoàn tiền) | [ADR-0003](./adr/0003-payment-strategy-cod-sepay-sandbox.md) |
+| Database & Hosting | MySQL 8+ (InnoDB, `utf8mb4`, UTC `time_zone = '+00:00'`), Flyway, **Free-tier trước**, **Gói A (14 bảng)** | [ADR-0004](./adr/0004-database-mysql-flyway-and-free-hosting.md) |
+| Bảng để dành sau MVP | `stock_movements`, `coupons`/`order_coupons`, `cost_price`, `order_sequences`, RMA, `collections`, reviews... | [schema-backlog.md](./architecture/schema-backlog.md) |
+| Spring Modulith / ArchUnit | Để ngỏ (Pharita sẽ báo khi cần) | `BE-DB-RULES.md` §10 |
+| Microservices / Phân công | Để ngỏ | `BE-DB-RULES.md` §10 |
+
+---
+
+## 2. Lộ trình & Trạng thái các Slice
+
+| Slice | Phạm vi | Trạng thái | Kết quả / Ghi chú |
+|---|---|---|---|
+| **Slice 0 (v3 — Gói A)** | Contract-First: ERD 14 bảng, Module Architecture (DAG, hết vòng `order <-> payment`), `openapi.yaml` (37 paths), 4 ADR, `schema-backlog.md`, Ledger | **DONE** | Khóa sạch toàn bộ checklist 2 vòng review DB (2026-12-13) |
+| **Slice 1** | Scaffold `backend/` chuẩn IntelliJ root (Java 21, Spring Boot 4.1.2, Flyway `V1__init.sql` 14 bảng + table-level `CHECK` + UTC, `SecurityConfig` + `GlobalExceptionHandler` `ProblemDetail`, `infra/docker-compose.yml`, GitHub Actions CI) + tạo DB `snidel_store` trên MySQL `8.4.9` | **DONE** | `./mvnw.cmd verify` PASS (9/9 tests, JaCoCo 17 classes); chạy thật trên MySQL `8.4.9` (`V1` OK, `/actuator/health` 200 UP, `/api/v1/me` 401 `ProblemDetail`) |
+| **Slice 2** | Module `identity`: Firebase JWT Resource Server (`snidel-asa-ruka-store-f5174`), `POST /api/v1/auth/sync` (check `email_verified` mỗi lần sync, phát `UserSyncedEvent` gộp đơn guest ở `order`), `/api/v1/me`, `/api/v1/me/addresses` | **DONE** | `./mvnw.cmd verify` PASS (23/23 tests, JaCoCo 34 classes); Hibernate `ddl-auto: validate` + `/actuator/health` 200 + `/auth/sync` 401 OK trên MySQL `8.4.9`. |
+| **Slice 3** | Module `catalog`: `categories`, `products` (slug `<=190`, `base_price` = MIN variant active), `product_variants` (`compare_at_price`, atomic stock + `version + 1`), `product_images`, lọc/phân trang batch chống N+1, `CatalogApi`, seed dev `V2__seed_dev_catalog.sql` | **DONE** | `./mvnw.cmd verify` PASS (37/37 tests, JaCoCo 53 classes); Hibernate `ddl-auto: validate` + `V2` seed + các endpoint `/api/v1/categories`, `/api/v1/products`, `/api/v1/products/{slug}` (`200` & `404`) chạy thật OK trên MySQL `8.4.9` |
+| **Slice 4** | Module `cart`: `Cart` & `CartItem` (scalar FK `user_id`/`variant_id`), `CartApi` (`getCartItemsForCheckout`, `clearCartByUserId`), tính lại giá từ `CatalogApi` batch chống N+1, kiểm trạng thái/tồn kho/tối đa 20 sp, sở hữu item (`404`), `GET/DELETE /api/v1/cart`, `POST/PATCH/DELETE /api/v1/cart/items` | **DONE** | `./mvnw.cmd verify -B` PASS (52/52 tests, JaCoCo 62 classes); Hibernate `ddl-auto: validate` (8 JPA repositories) + `/actuator/health` 200 + `/api/v1/cart` 401 OK trên MySQL `8.4.9` (boot cổng `8081`) |
+| **Slice 5** | Module `order` + `payment` + `notification`: `OrderStateMachine` + `order_status_history`, `shipments` (chỉ `DELIVERY_FAILED` khi `RETURNED`), `Idempotency-Key`, trừ/hoàn tồn kho nguyên tử (`variant_id ASC`, `version + 1`), `COD` (`PAID` khi thu hộ/hoàn tất + auto-cancel 48h) + `SePay Sandbox` + `retry` + TTL job (`SELECT ... FOR UPDATE`) + IPN Webhook (`PaymentWebhookVerifiedEvent` sync + idempotency chống `rollback-only`) + Refund (`SUM <= PAID`), Domain Events (`AFTER_COMMIT` + `@Async`, skip in-app cho guest) | **DONE** | `./mvnw.cmd verify -B` PASS (71/71 tests, JaCoCo 130 classes); Hibernate `ddl-auto: validate` (14/14 JPA repositories) + 13/13 bài test E2E live qua plugin Postman Studio trên MySQL `8.4.9` (gồm Guest Checkout SEPAY, Idempotency Replay, SePay HMAC Webhook -> `PAID`, Duplicate Webhook 200 idempotent, Bench 30 req/5 conc 100% OK) |
+| **Slice 6** | Module `admin`: thin controllers gọi `CatalogApi`, `OrderApi`, `IdentityApi` (18 endpoints: CRUD catalog/variants/images, quản lý đơn + chuyển trạng thái + vận đơn + đối soát COD + hoàn tiền thủ công, quản lý user `[ADMIN]` chống tự khóa/hạ quyền, thống kê doanh thu & top sản phẩm) | **DONE** | Hoàn thiện & kiểm chứng RBAC (`401` không token, `403` `CUSTOMER`, `403` `STAFF` trên `/admin/users`, `200`/`204` `STAFF`/`ADMIN`) trong `AdminControllersTest` và live check trên MySQL `8.4.9` |
+| **Slice 7** | Deploy Free-tier (BE + MySQL) + đo số liệu (`k6`, cold start, JaCoCo, UptimeRobot) vào `docs/metrics/` | PENDING | Chưa bắt đầu |
+
+---
+
+## 3. Danh sách Artifact Slice 0 (Gói A — v3)
+
+- `openapi.yaml` — Hợp đồng OpenAPI 3.1.0 cho toàn bộ endpoint MVP (`Health`, `Identity`, `Catalog`, `Cart`, `Orders` + guest lookup + `Idempotency-Key` + `payment/retry`, `Payments` + SePay webhook, `Notifications`, `Admin` + `shipments` + `refund`)
+- `docs/architecture/erd.md` — Sơ đồ ERD Mermaid + đặc tả **14 bảng** MySQL (kèm table-level `CHECK`, UTC timezone, `merchant_request_id`, chuẩn hóa `"" -> NULL`)
+- `docs/architecture/module-architecture.md` — Sơ đồ DAG 8 module (không vòng lặp), `OrderStatus` State Machine (`DELIVERY_FAILED` sau `RETURNED`), bảo mật Firebase `email_verified`, chống deadlock drop, SePay Sandbox + TTL + Retry + Refund, Domain Events, 8 Design Patterns
+- `docs/architecture/schema-backlog.md` — Ghi chú giới hạn MVP đã chấp nhận + DDL dự kiến mở rộng sau khi xong sớm
+- `docs/pm/business-analysis-and-use-cases.md` — Phân tích 7 quy trình nghiệp vụ + 46 Use Case MVP (`UC001`–`UC046`) + 7 Backlog (`BL01`–`BL07`) + Hạ tầng (`IN01`–`IN18`) + Phi chức năng (`NF01`–`NF10`)
+- `docs/pm/snidel-store-checklist.xlsx` — File Excel 6 sheet (`Hướng dẫn`, `Tổng hợp`, `Chức năng`, `Hạ tầng`, `Phi chức năng`, `CSDL`) có công thức tự tổng hợp tiến độ
+- `docs/adr/0001-modular-monolith-architecture.md`
+- `docs/adr/0002-firebase-auth-with-mysql-users.md`
+- `docs/adr/0003-payment-strategy-cod-sepay-sandbox.md`
+- `docs/adr/0004-database-mysql-flyway-and-free-hosting.md`
