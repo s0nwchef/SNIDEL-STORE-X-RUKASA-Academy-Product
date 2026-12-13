@@ -451,7 +451,7 @@ export default function StoreHomeScreen() {
               message={
                 isApiError(productsQuery.error)
                   ? productsQuery.error.detail
-                  : "Hãy kiểm tra máy chủ Backend tại http://localhost:8080 và thử lại."
+                  : "Không thể kết nối đến máy chủ SNIDEL. Vui lòng kiểm tra mạng và thử lại."
               }
               actionLabel="Thử lại"
               onAction={() => void productsQuery.refetch()}
