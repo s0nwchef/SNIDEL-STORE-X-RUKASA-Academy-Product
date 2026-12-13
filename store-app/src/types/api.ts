@@ -155,3 +155,166 @@ export interface ProductDetail {
   variants: ProductVariant[];
   images: ProductImage[];
 }
+
+export interface CartItem {
+  id: number;
+  variantId: number;
+  productId: number;
+  productName: string;
+  productSlug: string;
+  sku: string;
+  colorName: string;
+  size: string;
+  imageUrl?: string | null;
+  unitPrice: number;
+  quantity: number;
+  availableStock: number;
+  lineTotal: number;
+}
+
+export interface Cart {
+  items: CartItem[];
+  totalQuantity: number;
+  subtotal: number;
+}
+
+export interface AddCartItemRequest {
+  variantId: number;
+  quantity: number;
+}
+
+export interface UpdateCartItemRequest {
+  quantity: number;
+}
+
+export interface PlaceOrderRequest {
+  addressId?: number | null;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
+  shippingAddress?: string | null;
+  paymentMethod: PaymentMethod;
+  note?: string | null;
+}
+
+export interface GuestOrderItemInput {
+  variantId: number;
+  quantity: number;
+}
+
+export interface PlaceGuestOrderRequest {
+  guestEmail: string;
+  guestPhone: string;
+  recipientName: string;
+  recipientPhone: string;
+  shippingAddress: string;
+  paymentMethod: PaymentMethod;
+  note?: string | null;
+  items: GuestOrderItemInput[];
+}
+
+export interface OrderItem {
+  id: number;
+  productId: number;
+  variantId: number;
+  productName: string;
+  sku: string;
+  colorName: string;
+  size: string;
+  imageUrl?: string | null;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface OrderStatusHistoryItem {
+  fromStatus?: OrderStatus | null;
+  toStatus: OrderStatus;
+  actorType: ActorType;
+  reason?: string | null;
+  createdAt: string;
+}
+
+export interface Shipment {
+  id: number;
+  carrier: string;
+  trackingCode?: string | null;
+  status: ShipmentStatus;
+  shippingFeeActual: number;
+  codAmount: number;
+  codCollectedAt?: string | null;
+  codRemittedAt?: string | null;
+  shippedAt?: string | null;
+  deliveredAt?: string | null;
+  createdAt: string;
+}
+
+export interface Order {
+  orderCode: string;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  paymentExpiresAt?: string | null;
+  subtotal: number;
+  shippingFee: number;
+  discountAmount: number;
+  totalAmount: number;
+  recipientName: string;
+  recipientPhone: string;
+  shippingAddress: string;
+  note?: string | null;
+  cancelReason?: string | null;
+  cancelledBy?: ActorType | null;
+  items: OrderItem[];
+  shipments?: Shipment[];
+  statusHistory?: OrderStatusHistoryItem[];
+  createdAt: string;
+}
+
+export interface OrderSummary {
+  orderCode: string;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  totalAmount: number;
+  itemCount: number;
+  createdAt: string;
+}
+
+export interface PaymentSession {
+  provider: PaymentMethod;
+  requiresRedirect: boolean;
+  checkoutUrl?: string | null;
+  formFields?: Record<string, string> | null;
+}
+
+export interface PlaceOrderResponse {
+  order: Order;
+  payment: PaymentSession;
+}
+
+export interface CancelOrderRequest {
+  reason?: string | null;
+}
+
+export interface GuestOrderLookupRequest {
+  orderCode: string;
+  contact: string;
+}
+
+export interface PaymentStatusResponse {
+  orderCode: string;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  amount: number;
+  paidAt?: string | null;
+}
+
+export interface NotificationItem {
+  id: number;
+  type: NotificationType;
+  title: string;
+  body: string;
+  referenceCode?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}

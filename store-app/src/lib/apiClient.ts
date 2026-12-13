@@ -79,7 +79,27 @@ function parseProblemDetail(raw: unknown, status: number): ProblemDetail {
   };
 }
 
-export function createApiClient(config: ApiClientConfig = {}) {
+export interface ApiClientHandlers {
+  onUnauthorized?: () => void | Promise<void>;
+  onAccountLocked?: () => void | Promise<void>;
+}
+
+const runtimeHandlers: ApiClientHandlers = {};
+
+export function setApiClientHandlers(handlers: ApiClientHandlers): () => void {
+  runtimeHandlers.onUnauthorized = handlers.onUnauthorized;
+  runtimeHandlers.onAccountLocked = handlers.onAccountLocked;
+  return () => {
+    if (runtimeHandlers.onUnauthorized === handlers.onUnauthorized) {
+      runtimeHandlers.onUnauthorized = undefined;
+    }
+    if (runtimeHandlers.onAccountLocked === handlers.onAccountLocked) {
+      runtimeHandlers.onAccountLocked = undefined;
+    }
+  };
+}
+
+export function createApiClient(config: ApiClientConfig = {}, useRuntimeHandlers = false) {
   const rawBaseUrl =
     config.baseUrl ??
     process.env.EXPO_PUBLIC_API_BASE_URL ??
@@ -170,11 +190,15 @@ export function createApiClient(config: ApiClientConfig = {}) {
       }
 
       const problem = parseProblemDetail(payload, response.status);
-      if (response.status === 401 && config.onUnauthorized) {
-        await config.onUnauthorized();
+      const unauthorizedHandler =
+        config.onUnauthorized ?? (useRuntimeHandlers ? runtimeHandlers.onUnauthorized : undefined);
+      const lockedHandler =
+        config.onAccountLocked ?? (useRuntimeHandlers ? runtimeHandlers.onAccountLocked : undefined);
+      if (response.status === 401 && unauthorizedHandler) {
+        await unauthorizedHandler();
       }
-      if (response.status === 423 && config.onAccountLocked) {
-        await config.onAccountLocked();
+      if (response.status === 423 && lockedHandler) {
+        await lockedHandler();
       }
       throw new ApiError(problem);
     }
@@ -196,4 +220,4 @@ export function createApiClient(config: ApiClientConfig = {}) {
   };
 }
 
-export const apiClient = createApiClient();
+export const apiClient = createApiClient({}, true);

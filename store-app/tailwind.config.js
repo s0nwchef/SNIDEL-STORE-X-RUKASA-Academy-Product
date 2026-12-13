@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: "class",
   content: ["./app/**/*.{ts,tsx}", "./src/**/*.{ts,tsx}"],
   presets: [require("nativewind/preset")],
   theme: {
@@ -20,8 +21,12 @@ module.exports = {
         warning: "#9A6700",
       },
       fontFamily: {
-        display: ["CormorantGaramond_600SemiBold", "Cormorant Garamond", "Georgia", "serif"],
-        sans: ["PlusJakartaSans_400Regular", "Plus Jakarta Sans", "sans-serif"],
+        display: ["CormorantGaramond_700Bold", "Cambria", "Georgia", "serif"],
+        sans: ["PlusJakartaSans_400Regular", "system-ui", "sans-serif"],
+      },
+      borderRadius: {
+        card: "28px",
+        sheet: "30px",
       },
     },
   },

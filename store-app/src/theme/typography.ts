@@ -1,21 +1,22 @@
 export const fontFamilies = {
-  displayRegular: "CormorantGaramond_400Regular",
+  displayRegular: "CormorantGaramond_600SemiBold",
   displaySemiBold: "CormorantGaramond_600SemiBold",
-  displayItalic: "CormorantGaramond_400Regular_Italic",
+  displayBold: "CormorantGaramond_700Bold",
   sansRegular: "PlusJakartaSans_400Regular",
   sansMedium: "PlusJakartaSans_500Medium",
   sansSemiBold: "PlusJakartaSans_600SemiBold",
+  sansBold: "PlusJakartaSans_700Bold",
 } as const;
 
 export const typography = {
   displayLarge: {
-    fontFamily: fontFamilies.displaySemiBold,
-    fontSize: 32,
-    lineHeight: 38,
+    fontFamily: fontFamilies.displayBold,
+    fontSize: 28,
+    lineHeight: 36,
   },
   displayMedium: {
     fontFamily: fontFamilies.displaySemiBold,
-    fontSize: 24,
+    fontSize: 22,
     lineHeight: 30,
   },
   heading: {

@@ -8,9 +8,11 @@ export const spacing = {
 } as const;
 
 export const radii = {
-  sm: 6,
-  md: 12,
-  lg: 16,
+  sm: 10,
+  md: 15,
+  lg: 20,
+  xl: 28,
+  sheet: 30,
   pill: 9999,
 } as const;
 

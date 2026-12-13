@@ -77,9 +77,9 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   label: {
-    fontFamily: fontFamilies.sansMedium,
+    fontFamily: fontFamilies.sansSemiBold,
     fontSize: 14,
-    letterSpacing: 0.4,
+    letterSpacing: 0.2,
   },
 });
 
