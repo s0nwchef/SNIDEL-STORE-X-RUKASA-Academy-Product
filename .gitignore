@@ -1,6 +1,5 @@
 # Nested independent repositories (do not track as gitlinks)
 snidel-asa-ruka/
-store-app/
 
 # Secrets & local environment files
 .env

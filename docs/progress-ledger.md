@@ -45,3 +45,28 @@
 - `docs/adr/0002-firebase-auth-with-mysql-users.md`
 - `docs/adr/0003-payment-strategy-cod-sepay-sandbox.md`
 - `docs/adr/0004-database-mysql-flyway-and-free-hosting.md`
+
+---
+
+## 4. Lộ trình & Trạng thái Frontend / App (`store-app/`, Expo Universal)
+
+### Quyết định FE đã chốt
+- **Codebase:** Expo Universal (`store-app/` — 1 codebase cho Web, iOS, Android); trang Admin tách riêng repo/app sau.
+- **Thư viện chuẩn:** Expo Router, TypeScript strict, TanStack Query, Zustand, NativeWind v4 / Tailwind CSS, `@shopify/flash-list`, `expo-image`, `expo-secure-store`, `lucide-react-native`, Firebase Auth SDK (`firebase`).
+- **Tính năng Di động nâng cao (`NF09`):** Push Notification, Google Login, Thanh toán SePay, Quét mã QR/Barcode, và AI Virtual Try-On (làm sau cùng ở Slice 7 sau khi core hoàn thành).
+
+### Trạng thái từng bước FE
+
+| Bước / Slice | Phạm vi | Trạng thái | Kết quả / Ghi chú |
+|---|---|---|---|
+| **Slice 0 (Khung `store-app/`)** | Expo SDK `58.1.3`, RN `0.88.2`, React `19.3.0`, TS `6.0.3` strict, NativeWind `4.2.7`, theme SNIDEL, `format.ts`, `secureStorage`, `Button`, `StateView`, 4 tab tiếng Việt | **DONE** | `tsc --noEmit` exit 0, Jest PASS, `expo export -p web` ra `dist/` exit 0 |
+| **UI/UX Stitch (20 màn hình)** | Thiết kế trọn bộ 20 màn hình mobile Light Editorial trên Google Stitch (`projects/15208835719869565090`, Design System `assets/64e237dd95a74799bd79fa02fb82e4ce`) | **DONE** | Chi tiết & link ảnh preview lưu tại [ui-ux-stitch-spec.md](./ui-ux-stitch-spec.md) |
+| **Bước 0.5 (Đồng bộ Contract)** | Cài `firebase@13.5.0`, tạo `src/lib/firebase.ts`, đồng bộ `src/types/pagination.ts` (`items`/`meta`) & `src/types/api.ts` khớp `openapi.yaml`, nâng cấp `apiClient.ts` (`Idempotency-Key`, auto refresh token retry 1 lần khi `401`, callback `423 ACCOUNT_LOCKED`) | **DONE** | `tsc --noEmit` exit 0 · Jest **2/2 suites (11/11 tests)** PASS · `expo export -p web` ra `dist/` exit 0 |
+| **Slice 1 (Auth, Profile, Địa chỉ)** | `UC008`–`UC012`, `UC024` (Firebase Email/Google + `/auth/sync` + `/me` + `/me/addresses`) | PENDING | Phiên làm việc tiếp theo |
+| **Slice 2 (Trang chủ & Catalog)** | `UC001`–`UC004` (`FlashList`, lọc/tìm kiếm, chi tiết biến thể màu/size) | PENDING | — |
+| **Slice 3 (Giỏ hàng)** | `UC005`, `UC013`–`UC015` (Guest local cart + sync + `/api/v1/cart`) | PENDING | — |
+| **Slice 4 (Checkout, SePay, Đơn hàng)** | `UC006`–`UC007`, `UC016`–`UC021` (`Idempotency-Key`, SePay sandbox + polling + retry, chi tiết & hủy đơn) | PENDING | — |
+| **Slice 5 (Thông báo in-app)** | `UC022`–`UC023` | PENDING | — |
+| **Slice 6 (Tính năng Di động nâng cao)** | `NF09`: Push Notification, Google Login mobile, Quét mã QR, SePay WebView/Deep Link | PENDING | — |
+| **Slice 7 (AI Virtual Try-On)** | Tải ảnh người dùng lên ghép trang phục xem trước | PENDING | Phát triển sau cùng khi bộ core hoàn thành |
+| **Release & Metrics** | Deploy Vercel + EAS Build APK + Playwright E2E + đo Lighthouse/FPS vào `docs/metrics/` | PENDING | — |
