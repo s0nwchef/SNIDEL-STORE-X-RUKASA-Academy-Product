@@ -1,0 +1,48 @@
+services:
+  mysql:
+    image: mysql:8.4.9
+    container_name: snidel-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+00:00
+    environment:
+      MYSQL_DATABASE: snidel_store
+      MYSQL_USER: snidel
+      MYSQL_PASSWORD: ${DB_PASSWORD:-snidel_dev_pass}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-snidel_root_pass}
+    ports:
+      - "${MYSQL_PORT:-3307}:3306"
+    volumes:
+      - snidel_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: snidel-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:mysql://mysql:3306/snidel_store?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+      DB_USERNAME: snidel
+      DB_PASSWORD: ${DB_PASSWORD:-snidel_dev_pass}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8081}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-snidel-store-dev}
+      SEPAY_MERCHANT_ID: ${SEPAY_MERCHANT_ID:-sandbox-merchant}
+      SEPAY_SECRET_KEY: ${SEPAY_SECRET_KEY:-sandbox-secret}
+    ports:
+      - "${PORT:-8080}:8080"
+
+volumes:
+  snidel_mysql_data:

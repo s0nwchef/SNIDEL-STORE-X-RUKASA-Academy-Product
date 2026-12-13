@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: snidel-store-backend
+  config:
+    import: optional:file:.env[.properties]
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+      validation-timeout: 5000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+app:
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:8081}
+  firebase:
+    project-id: ${FIREBASE_PROJECT_ID:snidel-asa-ruka-store-f5174}
+    jwk-set-uri: ${FIREBASE_JWK_SET_URI:https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com}
+  sepay:
+    merchant-id: ${SEPAY_MERCHANT_ID:snidel_sandbox_merchant}
+    secret-key: ${SEPAY_SECRET_KEY:snidel_sandbox_dev_secret}
+    checkout-url: ${SEPAY_CHECKOUT_URL:https://pay-sandbox.sepay.vn/v1/checkout/init}
+    webhook-tolerance-seconds: ${SEPAY_WEBHOOK_TOLERANCE_SECONDS:300}
+    checkout-ttl-minutes: ${SEPAY_CHECKOUT_TTL_MINUTES:30}

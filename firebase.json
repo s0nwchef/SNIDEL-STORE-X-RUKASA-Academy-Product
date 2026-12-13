@@ -1,0 +1,17 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": false,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "SNIDEL ASA RUKA Store",
+        "supportEmail": "nguyensonn2k5@gmail.com",
+        "authorizedRedirectUris": [
+          "https://snidel-asa-ruka-store-f5174.firebaseapp.com/__/auth/handler",
+          "http://localhost:8081",
+          "http://localhost:5173"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,98 @@
+package com.snidel.store.shared.config;
+
+import com.snidel.store.shared.exception.GlobalExceptionHandler;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = SecuritySmokeTest.SmokeController.class)
+@Import({SecurityConfig.class, GlobalExceptionHandler.class, SecuritySmokeTest.SmokeController.class})
+@TestPropertySource(properties = {
+        "app.cors.allowed-origins=http://localhost:5173",
+        "app.firebase.project-id=snidel-store-test",
+        "app.firebase.jwk-set-uri=https://example.com/jwks"
+})
+class SecuritySmokeTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
+
+    @RestController
+    static class SmokeController {
+        @GetMapping("/api/v1/products")
+        String publicProducts() {
+            return "ok";
+        }
+
+        @GetMapping("/api/v1/me")
+        String myProfile() {
+            return "me";
+        }
+
+        @GetMapping("/api/v1/admin/orders")
+        String adminOrders() {
+            return "admin-orders";
+        }
+
+        @GetMapping("/api/v1/admin/users")
+        String adminUsers() {
+            return "admin-users";
+        }
+    }
+
+    @Test
+    void publicCatalogEndpoint_withoutToken_returns200() throws Exception {
+        mockMvc.perform(get("/api/v1/products"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("ok"));
+    }
+
+    @Test
+    void protectedEndpoint_withoutToken_returns401ProblemDetail() throws Exception {
+        mockMvc.perform(get("/api/v1/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void adminEndpoint_asCustomer_returns403ProblemDetail() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/orders")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void adminUsersEndpoint_asStaff_returns403_andAsAdmin_returns200() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_STAFF"))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(content().string("admin-users"));
+    }
+}
