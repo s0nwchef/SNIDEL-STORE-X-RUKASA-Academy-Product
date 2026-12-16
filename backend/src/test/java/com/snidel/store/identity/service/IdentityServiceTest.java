@@ -13,6 +13,7 @@ import com.snidel.store.identity.repository.UserAddressRepository;
 import com.snidel.store.identity.repository.UserRepository;
 import com.snidel.store.shared.event.UserSyncedEvent;
 import com.snidel.store.shared.exception.AccountLockedException;
+import com.snidel.store.shared.exception.BadRequestException;
 import com.snidel.store.shared.exception.ConflictException;
 import com.snidel.store.shared.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
@@ -176,5 +177,107 @@ class IdentityServiceTest {
                 .isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> identityService.deleteMyAddress("uid-21", 777L))
                 .isInstanceOf(NotFoundException.class);
+    }
+
+    private User buildAdmin() {
+        User admin = buildUser(1L, "uid-admin", "admin@example.com", UserStatus.ACTIVE);
+        admin.setRole(UserRole.ADMIN);
+        return admin;
+    }
+
+    @Test
+    void adminCreateUser_staffRole_normalizesAndSavesActiveStaff() {
+        when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
+        when(userRepository.findByFirebaseUid("uid-staff-new")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("staff@example.com")).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User saved = inv.getArgument(0);
+            saved.setId(50L);
+            return saved;
+        });
+
+        UserProfileResponse response = identityService.adminCreateUser(
+                "uid-admin",
+                "  uid-staff-new  ",
+                "  Staff@Example.COM  ",
+                "  Nhân Viên Mới  ",
+                "   ",
+                UserRole.STAFF
+        );
+
+        assertThat(response.id()).isEqualTo(50L);
+        assertThat(response.firebaseUid()).isEqualTo("uid-staff-new");
+        assertThat(response.email()).isEqualTo("staff@example.com");
+        assertThat(response.fullName()).isEqualTo("Nhân Viên Mới");
+        assertThat(response.phone()).isNull();
+        assertThat(response.role()).isEqualTo(UserRole.STAFF);
+        assertThat(response.status()).isEqualTo(UserStatus.ACTIVE);
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        assertThat(userCaptor.getValue().getRole()).isEqualTo(UserRole.STAFF);
+        assertThat(userCaptor.getValue().getStatus()).isEqualTo(UserStatus.ACTIVE);
+    }
+
+    @Test
+    void adminCreateUser_customerRole_throwsBadRequest() {
+        when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
+
+        assertThatThrownBy(() -> identityService.adminCreateUser(
+                "uid-admin",
+                "uid-new",
+                "new@example.com",
+                "Khách hàng",
+                null,
+                UserRole.CUSTOMER
+        ))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("STAFF hoặc ADMIN")
+                .extracting(ex -> ((BadRequestException) ex).getCode())
+                .isEqualTo("INVALID_STAFF_ROLE");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCreateUser_duplicateFirebaseUid_throwsConflict() {
+        User existing = buildUser(22L, "uid-dup", "dup@example.com", UserStatus.ACTIVE);
+        when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
+        when(userRepository.findByFirebaseUid("uid-dup")).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> identityService.adminCreateUser(
+                "uid-admin",
+                "uid-dup",
+                "new@example.com",
+                "Nhân viên mới",
+                null,
+                UserRole.STAFF
+        ))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("UID Firebase đã tồn tại")
+                .extracting(ex -> ((ConflictException) ex).getCode())
+                .isEqualTo("FIREBASE_UID_CONFLICT");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCreateUser_duplicateEmail_throwsConflict() {
+        User existing = buildUser(23L, "uid-other", "dup@example.com", UserStatus.ACTIVE);
+        when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
+        when(userRepository.findByFirebaseUid("uid-new")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("dup@example.com")).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> identityService.adminCreateUser(
+                "uid-admin",
+                "uid-new",
+                " DUP@example.com ",
+                "Nhân viên mới",
+                null,
+                UserRole.STAFF
+        ))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Email đã được gắn")
+                .extracting(ex -> ((ConflictException) ex).getCode())
+                .isEqualTo("EMAIL_CONFLICT");
+        verify(userRepository, never()).save(any());
     }
 }

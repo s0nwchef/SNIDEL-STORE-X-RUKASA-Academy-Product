@@ -1137,6 +1137,31 @@ paths:
                 $ref: "#/components/schemas/UserProfilePage"
         "403":
           $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Admin]
+      summary: "[ADMIN] Tạo tài khoản nhân sự STAFF hoặc ADMIN mới"
+      operationId: adminCreateUser
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCreateUserRequest"
+      responses:
+        "201":
+          description: Tạo tài khoản nhân sự thành công
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
   /api/v1/admin/users/{userId}:
     patch:
@@ -1479,6 +1504,31 @@ components:
             $ref: "#/components/schemas/UserProfile"
         meta:
           $ref: "#/components/schemas/PageMeta"
+
+    AdminCreateUserRequest:
+      type: object
+      required: [firebaseUid, email, fullName, role]
+      properties:
+        firebaseUid:
+          type: string
+          minLength: 1
+          maxLength: 128
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 255
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type:
+            - string
+            - "null"
+          maxLength: 20
+        role:
+          $ref: "#/components/schemas/UserRole"
 
     AdminUpdateUserRequest:
       type: object

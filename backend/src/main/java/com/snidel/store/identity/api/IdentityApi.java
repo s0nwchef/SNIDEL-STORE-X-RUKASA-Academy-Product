@@ -16,4 +16,13 @@ public interface IdentityApi {
     PageResponse<UserProfileResponse> listUsers(UserRole role, UserStatus status, int page, int size);
 
     UserProfileResponse adminUpdateUser(String actorFirebaseUid, Long targetUserId, UserRole role, UserStatus status);
+
+    UserProfileResponse adminCreateUser(
+            String actorFirebaseUid,
+            String firebaseUid,
+            String email,
+            String fullName,
+            String phone,
+            UserRole role
+    );
 }

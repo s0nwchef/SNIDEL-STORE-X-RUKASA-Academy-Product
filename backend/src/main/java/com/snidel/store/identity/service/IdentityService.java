@@ -217,6 +217,57 @@ public class IdentityService implements IdentityApi, UserAuthorityProvider {
         return UserProfileResponse.from(userRepository.save(target));
     }
 
+    @Override
+    @Transactional
+    public UserProfileResponse adminCreateUser(
+            String actorFirebaseUid,
+            String firebaseUid,
+            String email,
+            String fullName,
+            String phone,
+            UserRole role
+    ) {
+        loadActiveUser(actorFirebaseUid);
+
+        if (role != UserRole.STAFF && role != UserRole.ADMIN) {
+            throw new BadRequestException(
+                    "INVALID_STAFF_ROLE",
+                    "Chỉ hỗ trợ tạo tài khoản với vai trò STAFF hoặc ADMIN.",
+                    "role"
+            );
+        }
+
+        String normalizedUid = firebaseUid.trim();
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        String normalizedFullName = fullName.trim();
+        String normalizedPhone = normalizeBlank(phone);
+
+        if (userRepository.findByFirebaseUid(normalizedUid).isPresent()) {
+            throw new ConflictException(
+                    "FIREBASE_UID_CONFLICT",
+                    "UID Firebase đã tồn tại trong hệ thống.",
+                    "firebaseUid"
+            );
+        }
+        if (userRepository.findByEmail(normalizedEmail).isPresent()) {
+            throw new ConflictException(
+                    "EMAIL_CONFLICT",
+                    "Email đã được gắn với tài khoản khác.",
+                    "email"
+            );
+        }
+
+        User created = User.builder()
+                .firebaseUid(normalizedUid)
+                .email(normalizedEmail)
+                .fullName(normalizedFullName)
+                .phone(normalizedPhone)
+                .role(role)
+                .status(UserStatus.ACTIVE)
+                .build();
+        return UserProfileResponse.from(userRepository.save(created));
+    }
+
     private User loadActiveUser(String firebaseUid) {
         User user = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> new NotFoundException(

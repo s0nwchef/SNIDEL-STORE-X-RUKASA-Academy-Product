@@ -2,6 +2,9 @@ package com.snidel.store.admin.controller;
 
 import com.snidel.store.catalog.api.CatalogApi;
 import com.snidel.store.identity.api.IdentityApi;
+import com.snidel.store.identity.domain.UserRole;
+import com.snidel.store.identity.domain.UserStatus;
+import com.snidel.store.identity.dto.response.UserProfileResponse;
 import com.snidel.store.order.api.OrderApi;
 import com.snidel.store.order.dto.response.AdminStatsOverviewResponse;
 import com.snidel.store.shared.config.SecurityConfig;
@@ -12,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.TestPropertySource;
@@ -19,6 +23,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -29,6 +34,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -96,5 +102,107 @@ class AdminControllersTest {
                         .with(jwt().jwt(j -> j.subject("uid-admin")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.meta.size").value(20));
+    }
+
+    @Test
+    void adminCreatesStaffUser_returns201Created() throws Exception {
+        when(identityApi.adminCreateUser(
+                "uid-admin",
+                "uid-staff-new",
+                "staff@example.com",
+                "Nhân viên mới",
+                "0909123456",
+                UserRole.STAFF
+        )).thenReturn(new UserProfileResponse(
+                42L,
+                "uid-staff-new",
+                "staff@example.com",
+                "Nhân viên mới",
+                "0909123456",
+                null,
+                UserRole.STAFF,
+                UserStatus.ACTIVE,
+                Instant.parse("2026-01-01T00:00:00Z")
+        ));
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .with(jwt().jwt(j -> j.subject("uid-admin")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "firebaseUid": "uid-staff-new",
+                                  "email": "staff@example.com",
+                                  "fullName": "Nhân viên mới",
+                                  "phone": "0909123456",
+                                  "role": "STAFF"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.email").value("staff@example.com"))
+                .andExpect(jsonPath("$.role").value("STAFF"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+    }
+
+    @Test
+    void createUser_staffAndCustomerAreForbidden() throws Exception {
+        String payload = """
+                {
+                  "firebaseUid": "uid-new",
+                  "email": "new@example.com",
+                  "fullName": "Người dùng mới",
+                  "role": "STAFF"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .with(jwt().jwt(j -> j.subject("uid-staff")).authorities(new SimpleGrantedAuthority("ROLE_STAFF")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .with(jwt().jwt(j -> j.subject("uid-customer")).authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        verifyNoInteractions(identityApi);
+    }
+
+    @Test
+    void createUser_invalidPayload_returns400BadRequest() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .with(jwt().jwt(j -> j.subject("uid-admin")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "firebaseUid": "uid-new",
+                                  "email": "",
+                                  "fullName": "Người dùng mới",
+                                  "role": "STAFF"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.field").value("email"));
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .with(jwt().jwt(j -> j.subject("uid-admin")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "firebaseUid": "uid-new",
+                                  "email": "new@example.com",
+                                  "fullName": "Người dùng mới"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.field").value("role"));
+
+        verifyNoInteractions(identityApi);
     }
 }
