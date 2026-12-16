@@ -15,3 +15,7 @@ logging:
   level:
     com.snidel.store: INFO
     org.flywaydb: INFO
+
+app:
+  sepay:
+    secret-key: ${SEPAY_SECRET_KEY:snidel_sandbox_dev_secret}

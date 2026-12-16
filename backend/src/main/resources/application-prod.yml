@@ -8,3 +8,7 @@ logging:
   level:
     com.snidel.store: INFO
     org.springframework.security: WARN
+
+app:
+  sepay:
+    secret-key: ${SEPAY_SECRET_KEY}

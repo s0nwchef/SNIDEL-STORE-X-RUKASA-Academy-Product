@@ -3,18 +3,27 @@ package com.snidel.store.shared.exception;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.ErrorResponseException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.net.URI;
 
@@ -116,6 +125,50 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler({
+            ErrorResponseException.class,
+            NoHandlerFoundException.class,
+            NoResourceFoundException.class,
+            HttpRequestMethodNotSupportedException.class,
+            HttpMediaTypeNotSupportedException.class,
+            MissingServletRequestParameterException.class
+    })
+    public ResponseEntity<ProblemDetail> handleFrameworkError(Exception ex, HttpServletRequest request) {
+        if (!(ex instanceof ErrorResponse errorResponse)) {
+            return handleUnexpected(ex, request);
+        }
+        HttpStatusCode statusCode = errorResponse.getStatusCode();
+        HttpStatus status = HttpStatus.resolve(statusCode.value());
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        String detail = switch (status) {
+            case NOT_FOUND -> "Không tìm thấy tài nguyên yêu cầu.";
+            case METHOD_NOT_ALLOWED -> "Phương thức HTTP không được hỗ trợ cho đường dẫn này.";
+            case UNSUPPORTED_MEDIA_TYPE -> "Định dạng nội dung (Content-Type) không được hỗ trợ.";
+            case BAD_REQUEST -> "Tham số yêu cầu không hợp lệ hoặc còn thiếu.";
+            default -> status.getReasonPhrase();
+        };
+        return buildProblem(status, titleFor(status), detail, status.name(), null, request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ProblemDetail> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex,
+            HttpServletRequest request
+    ) {
+        log.warn("Data integrity violation on {} {}: {}", request.getMethod(), request.getRequestURI(),
+                ex.getMostSpecificCause().getMessage());
+        return buildProblem(
+                HttpStatus.CONFLICT,
+                titleFor(HttpStatus.CONFLICT),
+                "Dữ liệu bị trùng hoặc vi phạm ràng buộc. Vui lòng thử lại.",
+                "DATA_INTEGRITY_CONFLICT",
+                null,
+                request
+        );
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest request) {
         log.error("Unhandled server error on {} {}", request.getMethod(), request.getRequestURI(), ex);
@@ -154,6 +207,8 @@ public class GlobalExceptionHandler {
             case NOT_FOUND -> "Không tìm thấy tài nguyên";
             case CONFLICT -> "Xung đột dữ liệu";
             case LOCKED -> "Tài khoản đang bị khóa";
+            case METHOD_NOT_ALLOWED -> "Phương thức không được hỗ trợ";
+            case UNSUPPORTED_MEDIA_TYPE -> "Định dạng không được hỗ trợ";
             default -> status.getReasonPhrase();
         };
     }

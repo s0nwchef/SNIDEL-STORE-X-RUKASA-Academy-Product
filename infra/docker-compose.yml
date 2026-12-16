@@ -10,7 +10,7 @@ services:
     environment:
       MYSQL_DATABASE: snidel_store
       MYSQL_USER: snidel
-      MYSQL_PASSWORD: ${DB_PASSWORD:-snidel_dev_pass}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-snidel_root_pass}
     ports:
       - "${MYSQL_PORT:-3307}:3306"
@@ -36,13 +36,19 @@ services:
       SPRING_PROFILES_ACTIVE: prod
       DB_URL: jdbc:mysql://mysql:3306/snidel_store?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       DB_USERNAME: snidel
-      DB_PASSWORD: ${DB_PASSWORD:-snidel_dev_pass}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8081}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-snidel-store-dev}
       SEPAY_MERCHANT_ID: ${SEPAY_MERCHANT_ID:-sandbox-merchant}
-      SEPAY_SECRET_KEY: ${SEPAY_SECRET_KEY:-sandbox-secret}
+      SEPAY_SECRET_KEY: ${SEPAY_SECRET_KEY:?SEPAY_SECRET_KEY is required}
     ports:
       - "${PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
 
 volumes:
   snidel_mysql_data:

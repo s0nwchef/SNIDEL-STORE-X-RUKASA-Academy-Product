@@ -68,6 +68,17 @@ class GlobalExceptionHandlerTest {
         String boom() {
             throw new IllegalStateException("sensitive internal DB details");
         }
+
+        @GetMapping("/api/v1/test/data-integrity")
+        String dataIntegrity() {
+            throw new org.springframework.dao.DataIntegrityViolationException(
+                    "Duplicate entry 'x' for key 'uk_orders_user_idem'");
+        }
+
+        @GetMapping("/api/v1/test/requires-param")
+        String requiresParam(@org.springframework.web.bind.annotation.RequestParam String q) {
+            return q;
+        }
     }
 
     @Test
@@ -116,5 +127,50 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").value(500))
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.detail").value("Hệ thống đang gặp sự cố. Vui lòng thử lại sau."));
+    }
+
+    @Test
+    void unknownPath_returns404ProblemDetailNot500() throws Exception {
+        mockMvc.perform(get("/api/v1/does-not-exist").with(jwt()))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void wrongMethod_returns405ProblemDetailNot500() throws Exception {
+        mockMvc.perform(post("/api/v1/test/not-found").with(jwt()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(405))
+                .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
+    }
+
+    @Test
+    void missingRequestParam_returns400ProblemDetailNot500() throws Exception {
+        mockMvc.perform(get("/api/v1/test/requires-param").with(jwt()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    @Test
+    void unsupportedMediaType_returns415ProblemDetailNot500() throws Exception {
+        mockMvc.perform(post("/api/v1/test/validate").with(jwt())
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("plain text"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.status").value(415))
+                .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+    }
+
+    @Test
+    void dataIntegrityViolation_returns409WithoutLeakingSqlDetails() throws Exception {
+        mockMvc.perform(get("/api/v1/test/data-integrity").with(jwt()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.code").value("DATA_INTEGRITY_CONFLICT"))
+                .andExpect(jsonPath("$.detail").value("Dữ liệu bị trùng hoặc vi phạm ràng buộc. Vui lòng thử lại."));
     }
 }

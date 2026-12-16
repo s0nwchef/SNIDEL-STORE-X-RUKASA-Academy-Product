@@ -4,6 +4,7 @@ import com.snidel.store.shared.security.UserAuthSnapshot;
 import com.snidel.store.shared.security.UserAuthorityProvider;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -43,9 +44,10 @@ import java.util.Map;
 @EnableWebSecurity
 @EnableMethodSecurity
 @EnableConfigurationProperties({CorsProperties.class, FirebaseAuthProperties.class})
+@RequiredArgsConstructor
 public class SecurityConfig {
 
-    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+    private final JsonMapper jsonMapper;
 
     @Bean
     public SecurityFilterChain securityFilterChain(
@@ -138,6 +140,7 @@ public class SecurityConfig {
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cfg.setAllowedHeaders(List.of("*"));
         cfg.setExposedHeaders(List.of("Retry-After"));
+        cfg.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", cfg);
         return source;
@@ -168,7 +171,7 @@ public class SecurityConfig {
         return converter;
     }
 
-    private static void writeProblem(
+    private void writeProblem(
             HttpServletRequest request,
             HttpServletResponse response,
             HttpStatus status,
@@ -186,6 +189,6 @@ public class SecurityConfig {
         body.put("instance", request.getRequestURI());
         body.put("code", code);
         body.put("field", null);
-        JSON_MAPPER.writeValue(response.getOutputStream(), body);
+        jsonMapper.writeValue(response.getOutputStream(), body);
     }
 }
