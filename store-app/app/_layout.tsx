@@ -5,12 +5,6 @@ import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { CormorantGaramond_600SemiBold } from "@expo-google-fonts/cormorant-garamond/600SemiBold";
-import { CormorantGaramond_700Bold } from "@expo-google-fonts/cormorant-garamond/700Bold";
-import { PlusJakartaSans_400Regular } from "@expo-google-fonts/plus-jakarta-sans/400Regular";
-import { PlusJakartaSans_500Medium } from "@expo-google-fonts/plus-jakarta-sans/500Medium";
-import { PlusJakartaSans_600SemiBold } from "@expo-google-fonts/plus-jakarta-sans/600SemiBold";
-import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/700Bold";
 import { AuthProvider } from "@/features/auth";
 import { queryClient } from "@/lib/queryClient";
 import { colors } from "@/theme";
@@ -21,12 +15,10 @@ void SplashScreen.preventAutoHideAsync().catch(() => {
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    CormorantGaramond_600SemiBold,
-    CormorantGaramond_700Bold,
-    PlusJakartaSans_400Regular,
-    PlusJakartaSans_500Medium,
-    PlusJakartaSans_600SemiBold,
-    PlusJakartaSans_700Bold,
+    NotoSerif_400Regular: require("../assets/fonts/NotoSerif_400Regular.ttf"),
+    NotoSerif_500Medium: require("../assets/fonts/NotoSerif_500Medium.ttf"),
+    NotoSerif_600SemiBold: require("../assets/fonts/NotoSerif_600SemiBold.ttf"),
+    NotoSerif_700Bold: require("../assets/fonts/NotoSerif_700Bold.ttf"),
   });
 
   useEffect(() => {

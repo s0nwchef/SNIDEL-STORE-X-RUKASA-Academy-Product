@@ -21,8 +21,9 @@ module.exports = {
         warning: "#9A6700",
       },
       fontFamily: {
-        display: ["CormorantGaramond_700Bold", "Cambria", "Georgia", "serif"],
-        sans: ["PlusJakartaSans_400Regular", "system-ui", "sans-serif"],
+        logo: ["NotoSerif_500Medium", "Cambria", "Georgia", "serif"],
+        display: ["NotoSerif_600SemiBold", "Cambria", "Georgia", "serif"],
+        sans: ["NotoSerif_400Regular", "Cambria", "Georgia", "serif"],
       },
       borderRadius: {
         card: "28px",

@@ -66,7 +66,10 @@ export function TopBar({
         )}
       </View>
 
-      <Text numberOfLines={1} style={styles.title}>
+      <Text
+        numberOfLines={1}
+        style={[styles.title, title === "SNIDEL" && styles.brandTitle]}
+      >
         {title}
       </Text>
 
@@ -134,10 +137,15 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: "center",
     fontFamily: fontFamilies.displayBold,
-    fontSize: 18,
-    letterSpacing: 0.4,
+    fontSize: 17,
+    letterSpacing: 0.3,
     color: colors.textPrimary,
     marginHorizontal: spacing.sm,
+  },
+  brandTitle: {
+    fontFamily: fontFamilies.logo,
+    fontSize: 21,
+    letterSpacing: 3.2,
   },
   badge: {
     position: "absolute",

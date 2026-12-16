@@ -1,11 +1,12 @@
 export const fontFamilies = {
-  displayRegular: "CormorantGaramond_600SemiBold",
-  displaySemiBold: "CormorantGaramond_600SemiBold",
-  displayBold: "CormorantGaramond_700Bold",
-  sansRegular: "PlusJakartaSans_400Regular",
-  sansMedium: "PlusJakartaSans_500Medium",
-  sansSemiBold: "PlusJakartaSans_600SemiBold",
-  sansBold: "PlusJakartaSans_700Bold",
+  logo: "NotoSerif_500Medium",
+  displayRegular: "NotoSerif_400Regular",
+  displaySemiBold: "NotoSerif_600SemiBold",
+  displayBold: "NotoSerif_700Bold",
+  sansRegular: "NotoSerif_400Regular",
+  sansMedium: "NotoSerif_500Medium",
+  sansSemiBold: "NotoSerif_600SemiBold",
+  sansBold: "NotoSerif_700Bold",
 } as const;
 
 export const typography = {

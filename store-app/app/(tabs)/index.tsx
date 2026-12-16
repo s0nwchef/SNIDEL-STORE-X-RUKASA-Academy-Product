@@ -101,9 +101,9 @@ export default function StoreHomeScreen() {
             >
               <Text
                 style={{
-                  fontFamily: fontFamilies.displayBold,
-                  fontSize: 18,
-                  letterSpacing: 3.2,
+                  fontFamily: fontFamilies.logo,
+                  fontSize: 20,
+                  letterSpacing: 3.4,
                   color: colors.ivory,
                 }}
               >
@@ -195,9 +195,10 @@ export default function StoreHomeScreen() {
               </Text>
               <Text
                 style={{
-                  fontFamily: fontFamilies.displayBold,
+                  fontFamily: fontFamilies.logo,
                   fontSize: 34,
                   lineHeight: 40,
+                  letterSpacing: 2.2,
                   color: colors.ivory,
                 }}
               >

@@ -167,15 +167,17 @@ const styles = StyleSheet.create({
     color: colors.mocha,
   },
   name: {
-    fontFamily: fontFamilies.sansMedium,
+    fontFamily: fontFamilies.sansRegular,
     fontSize: 13,
     lineHeight: 18,
+    letterSpacing: 0.2,
     color: colors.textPrimary,
   },
   price: {
-    fontFamily: fontFamilies.displaySemiBold,
+    fontFamily: fontFamilies.sansSemiBold,
     fontSize: 14,
     color: colors.textPrimary,
+    fontVariant: ["lining-nums", "tabular-nums"],
     marginTop: 1,
   },
 });
