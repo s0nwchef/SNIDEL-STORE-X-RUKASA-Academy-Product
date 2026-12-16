@@ -6,7 +6,7 @@ COPY pom.xml ./
 RUN mvn dependency:go-offline -B
 
 COPY src/ src/
-RUN mvn package -DskipTests -B
+RUN mvn package -Dmaven.test.skip=true -B
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
@@ -18,4 +18,4 @@ RUN chown appuser:appgroup app.jar
 USER appuser
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70.0", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70.0", "-XX:+ExitOnOutOfMemoryError", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]

@@ -104,3 +104,10 @@
 | **Cây danh mục & Thuộc tính thời trang** | `categories.parent_id`, chất liệu vải, hướng dẫn giặt, bảng size, `product_variants.deleted_at`. | MVP danh mục phẳng 1 cấp, mô tả đặt trong `products.description` / `styling_note`. |
 | **Tính năng tăng tương tác khách** | Đánh giá sản phẩm (`reviews` kèm chiều cao/cân nặng/size đã mặc), `wishlist`, đăng ký báo có hàng lại (`stock_notifications`), giỏ hàng guest lưu server. | Không thuộc luồng mua hàng cốt lõi MVP. |
 | **Vận hành & Pháp lý nâng cao** | Hóa đơn điện tử (MST, tên công ty), xóa/ẩn danh tài khoản theo Nghị định 13/2023/NĐ-CP, `admin_audit_logs` (sửa giá/tồn/role), giới hạn số lượng mua mỗi người cho drop limited, bán đa kho (omnichannel). | Chỉ cần khi vận hành thương mại quy mô lớn. |
+
+---
+
+## 4. Known gaps vận hành (ghi nhận có chủ đích ở MVP)
+
+- **Rate limiting / chống abuse:** Backend chưa có tầng giới hạn tần suất (đăng nhập, tra cứu đơn guest, webhook, tạo đơn). Railway không có edge rate limit mặc định và app đang chạy 1 replica nên chưa thêm Bucket4j in-memory. Khi có nhiều replica hoặc traffic công khai tăng, thêm rate limit ở edge/reverse proxy hoặc Bucket4j + Redis (không thêm bảng DB cho việc này).
+- **Khóa scheduled job khi đa replica:** `OrderExpirationScheduler` dựa trên transaction khóa dòng (`FOR UPDATE` + cập nhật có điều kiện) nên ổn với 1 replica. Khi triển khai `replicas >= 2`, bổ sung ShedLock (tránh phải thêm bảng thứ 15 ở MVP).
