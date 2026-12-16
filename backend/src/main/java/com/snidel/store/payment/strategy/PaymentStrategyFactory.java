@@ -1,6 +1,6 @@
 package com.snidel.store.payment.strategy;
 
-import com.snidel.store.payment.domain.PaymentMethod;
+import com.snidel.store.payment.api.PaymentMethod;
 import com.snidel.store.shared.exception.BadRequestException;
 import org.springframework.stereotype.Component;
 

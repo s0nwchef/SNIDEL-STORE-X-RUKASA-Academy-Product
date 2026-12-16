@@ -1,6 +1,6 @@
 package com.snidel.store.payment.api;
 
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentStatus;
 import com.snidel.store.payment.domain.PaymentTransactionStatus;
 import com.snidel.store.payment.domain.PaymentTransactionType;
 

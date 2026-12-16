@@ -5,8 +5,8 @@ import com.snidel.store.identity.api.IdentityApi;
 import com.snidel.store.payment.api.PaymentApi;
 import com.snidel.store.payment.api.PaymentSessionResponse;
 import com.snidel.store.payment.api.RefundResult;
-import com.snidel.store.payment.domain.PaymentMethod;
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentStatus;
 import com.snidel.store.payment.domain.PaymentTransactionStatus;
 import com.snidel.store.payment.domain.PaymentTransactionType;
 import com.snidel.store.payment.dto.response.PaymentStatusResponse;
@@ -21,8 +21,10 @@ import com.snidel.store.shared.exception.BadRequestException;
 import com.snidel.store.shared.exception.ConflictException;
 import com.snidel.store.shared.exception.NotFoundException;
 import com.snidel.store.shared.exception.UnauthorizedException;
+import com.snidel.store.shared.util.Texts;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,6 +34,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 
@@ -40,14 +43,14 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PaymentService implements PaymentApi {
 
-    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
-
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final PaymentStrategyFactory strategyFactory;
     private final SePayProperties sePayProperties;
     private final IdentityApi identityApi;
     private final JdbcClient jdbcClient;
     private final ApplicationEventPublisher eventPublisher;
+    private final JsonMapper jsonMapper;
+    private final Clock clock;
 
     @Override
     @Transactional
@@ -65,7 +68,7 @@ public class PaymentService implements PaymentApi {
     @Override
     @Transactional
     public void markCodPaymentSucceeded(Long orderId, Instant paidAt) {
-        Instant effectivePaidAt = paidAt != null ? paidAt : Instant.now();
+        Instant effectivePaidAt = paidAt != null ? paidAt : Instant.now(clock);
         paymentTransactionRepository
                 .findFirstByOrderIdAndTypeAndStatusOrderByCreatedAtDesc(
                         orderId, PaymentTransactionType.PAYMENT, PaymentTransactionStatus.PENDING
@@ -115,7 +118,7 @@ public class PaymentService implements PaymentApi {
             );
         }
 
-        String normalizedProviderTx = normalizeBlankToNull(providerTransactionId);
+        String normalizedProviderTx = Texts.normalizeBlankToNull(providerTransactionId);
         PaymentTransaction refundTx = PaymentTransaction.builder()
                 .orderId(orderId)
                 .orderCode(orderCode)
@@ -194,7 +197,7 @@ public class PaymentService implements PaymentApi {
 
         JsonNode root;
         try {
-            root = JSON_MAPPER.readTree(rawBody);
+            root = jsonMapper.readTree(rawBody);
         } catch (Exception ex) {
             throw new BadRequestException("INVALID_WEBHOOK_PAYLOAD", "Dữ liệu webhook không hợp lệ.", null);
         }
@@ -209,6 +212,23 @@ public class PaymentService implements PaymentApi {
             throw new BadRequestException("INVALID_WEBHOOK_PAYLOAD", "Thiếu thông tin bắt buộc trong webhook SePay.", null);
         }
 
+        MDC.put("orderCode", orderCode);
+        try {
+            return processVerifiedWebhook(
+                    rawBody, orderCode, providerTxId, merchantRequestId, statusStr, webhookAmount);
+        } finally {
+            MDC.remove("orderCode");
+        }
+    }
+
+    private Map<String, Boolean> processVerifiedWebhook(
+            String rawBody,
+            String orderCode,
+            String providerTxId,
+            String merchantRequestId,
+            String statusStr,
+            BigDecimal webhookAmount
+    ) {
         // Khóa bi quan dòng đơn hàng chống race condition với job hết hạn TTL
         LockedOrderRow orderRow = jdbcClient.sql("""
                 SELECT id, order_code, status, payment_status, total_amount, user_id, guest_email
@@ -260,7 +280,7 @@ public class PaymentService implements PaymentApi {
                 tx.setStatus(txStatus);
                 tx.setRawPayload(rawBody);
                 if (txStatus == PaymentTransactionStatus.SUCCEEDED) {
-                    tx.setPaidAt(Instant.now());
+                    tx.setPaidAt(Instant.now(clock));
                 }
                 savedTx = paymentTransactionRepository.saveAndFlush(tx);
             } else {
@@ -274,7 +294,7 @@ public class PaymentService implements PaymentApi {
                         .currency("VND")
                         .status(txStatus)
                         .rawPayload(rawBody)
-                        .paidAt(txStatus == PaymentTransactionStatus.SUCCEEDED ? Instant.now() : null)
+                        .paidAt(txStatus == PaymentTransactionStatus.SUCCEEDED ? Instant.now(clock) : null)
                         .build();
                 savedTx = paymentTransactionRepository.saveAndFlush(newTx);
             }
@@ -335,7 +355,7 @@ public class PaymentService implements PaymentApi {
             throw new UnauthorizedException("INVALID_WEBHOOK_SIGNATURE", "Định dạng X-SePay-Timestamp không hợp lệ.");
         }
 
-        long nowSeconds = Instant.now().getEpochSecond();
+        long nowSeconds = Instant.now(clock).getEpochSecond();
         if (Math.abs(nowSeconds - timestampSeconds) > sePayProperties.webhookToleranceSeconds()) {
             throw new UnauthorizedException("WEBHOOK_TIMESTAMP_EXPIRED", "Webhook đã quá hạn xác thực.");
         }
@@ -368,13 +388,6 @@ public class PaymentService implements PaymentApi {
         } catch (NumberFormatException ex) {
             return null;
         }
-    }
-
-    private static String normalizeBlankToNull(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        return value.trim();
     }
 
     private record OrderPaymentRow(

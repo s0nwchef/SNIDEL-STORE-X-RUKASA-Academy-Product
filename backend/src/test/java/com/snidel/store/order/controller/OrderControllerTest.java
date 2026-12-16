@@ -3,10 +3,12 @@ package com.snidel.store.order.controller;
 import com.snidel.store.order.domain.OrderStatus;
 import com.snidel.store.order.dto.response.OrderDetailResponse;
 import com.snidel.store.order.dto.response.PlaceOrderResponse;
-import com.snidel.store.order.service.OrderService;
+import com.snidel.store.order.service.OrderLifecycleService;
+import com.snidel.store.order.service.OrderPlacementService;
+import com.snidel.store.order.service.OrderQueryService;
 import com.snidel.store.payment.api.PaymentSessionResponse;
-import com.snidel.store.payment.domain.PaymentMethod;
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentStatus;
 import com.snidel.store.shared.config.SecurityConfig;
 import com.snidel.store.shared.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
@@ -46,7 +48,11 @@ class OrderControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private OrderService orderService;
+    private OrderPlacementService orderPlacementService;
+    @MockitoBean
+    private OrderQueryService orderQueryService;
+    @MockitoBean
+    private OrderLifecycleService orderLifecycleService;
     @MockitoBean
     private JwtDecoder jwtDecoder;
 
@@ -80,12 +86,12 @@ class OrderControllerTest {
         mockMvc.perform(get("/api/v1/orders"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
-        verifyNoInteractions(orderService);
+        verifyNoInteractions(orderPlacementService, orderQueryService, orderLifecycleService);
     }
 
     @Test
     void placeOrder_withJwt_returns201() throws Exception {
-        when(orderService.placeOrder(eq("uid-1"), any(), eq("idem-abc"))).thenReturn(samplePlaceResponse());
+        when(orderPlacementService.placeOrder(eq("uid-1"), any(), eq("idem-abc"))).thenReturn(samplePlaceResponse());
 
         mockMvc.perform(post("/api/v1/orders")
                         .with(jwt().jwt(j -> j.subject("uid-1")))
@@ -98,7 +104,7 @@ class OrderControllerTest {
 
     @Test
     void placeGuestOrder_publicEndpoint_returns201() throws Exception {
-        when(orderService.placeGuestOrder(any(), any())).thenReturn(samplePlaceResponse());
+        when(orderPlacementService.placeGuestOrder(any(), any())).thenReturn(samplePlaceResponse());
 
         mockMvc.perform(post("/api/v1/orders/guest")
                         .contentType(MediaType.APPLICATION_JSON)

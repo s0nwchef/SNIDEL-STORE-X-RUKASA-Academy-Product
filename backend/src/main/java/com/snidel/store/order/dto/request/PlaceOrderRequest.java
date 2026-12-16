@@ -1,6 +1,6 @@
 package com.snidel.store.order.dto.request;
 
-import com.snidel.store.payment.domain.PaymentMethod;
+import com.snidel.store.payment.api.PaymentMethod;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 

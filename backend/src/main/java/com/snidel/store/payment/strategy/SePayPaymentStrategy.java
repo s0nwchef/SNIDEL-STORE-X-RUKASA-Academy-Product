@@ -1,7 +1,7 @@
 package com.snidel.store.payment.strategy;
 
 import com.snidel.store.payment.api.PaymentSessionResponse;
-import com.snidel.store.payment.domain.PaymentMethod;
+import com.snidel.store.payment.api.PaymentMethod;
 import com.snidel.store.payment.domain.PaymentTransactionStatus;
 import com.snidel.store.payment.domain.PaymentTransactionType;
 import com.snidel.store.payment.entity.PaymentTransaction;

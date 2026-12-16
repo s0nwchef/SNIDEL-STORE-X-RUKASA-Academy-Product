@@ -1,0 +1,188 @@
+package com.snidel.store.order.service;
+
+import com.snidel.store.identity.api.AuthenticatedUser;
+import com.snidel.store.identity.api.IdentityApi;
+import com.snidel.store.order.domain.ActorType;
+import com.snidel.store.order.domain.OrderStateMachine;
+import com.snidel.store.order.domain.OrderStatus;
+import com.snidel.store.order.domain.ShipmentStatus;
+import com.snidel.store.order.dto.request.CancelOrderRequest;
+import com.snidel.store.order.dto.request.TransitionOrderStatusRequest;
+import com.snidel.store.order.dto.response.OrderDetailResponse;
+import com.snidel.store.order.entity.Order;
+import com.snidel.store.order.repository.OrderRepository;
+import com.snidel.store.order.repository.ShipmentRepository;
+import com.snidel.store.payment.api.PaymentApi;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentSessionResponse;
+import com.snidel.store.payment.api.PaymentStatus;
+import com.snidel.store.payment.domain.PaymentTransactionStatus;
+import com.snidel.store.shared.event.OrderStatusChangedEvent;
+import com.snidel.store.shared.exception.ConflictException;
+import com.snidel.store.shared.exception.NotFoundException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+
+import static com.snidel.store.shared.util.Texts.normalizeBlankToNull;
+
+@Service
+@RequiredArgsConstructor
+public class OrderLifecycleService {
+
+    private final OrderRepository orderRepository;
+    private final ShipmentRepository shipmentRepository;
+    private final OrderSupport orderSupport;
+    private final OrderStateMachine stateMachine;
+    private final IdentityApi identityApi;
+    private final PaymentApi paymentApi;
+    private final ApplicationEventPublisher eventPublisher;
+    private final Clock clock;
+
+    @Transactional
+    public OrderDetailResponse cancelMyOrder(String firebaseUid, String orderCode, CancelOrderRequest request) {
+        AuthenticatedUser user = identityApi.requireActiveUser(firebaseUid);
+        Order order = orderRepository.findByOrderCodeForUpdate(orderCode)
+                .orElseThrow(() -> new NotFoundException("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+
+        if (order.getUserId() == null || !order.getUserId().equals(user.id())) {
+            throw new NotFoundException("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.");
+        }
+
+        OrderStatus previous = order.getStatus();
+        stateMachine.validateTransition(previous, OrderStatus.CANCELLED, false);
+
+        String reason = request != null ? normalizeBlankToNull(request.reason()) : null;
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelReason(reason != null ? reason : "Khách hàng yêu cầu hủy đơn.");
+        order.setCancelledBy(ActorType.CUSTOMER);
+        orderRepository.save(order);
+
+        orderSupport.restockOrderItems(order.getId());
+        paymentApi.markOrderPaymentsTerminal(order.getId(), PaymentTransactionStatus.CANCELLED);
+        orderSupport.recordHistory(order.getId(), previous, OrderStatus.CANCELLED, ActorType.CUSTOMER, user.id(), order.getCancelReason());
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                order.getId(),
+                order.getOrderCode(),
+                order.getUserId(),
+                user.email(),
+                previous.name(),
+                OrderStatus.CANCELLED.name(),
+                order.getCancelReason()
+        ));
+
+        return orderSupport.buildOrderDetail(order);
+    }
+
+    @Transactional
+    public PaymentSessionResponse retryPayment(String firebaseUid, String orderCode) {
+        AuthenticatedUser user = identityApi.requireActiveUser(firebaseUid);
+        Order order = orderRepository.findByOrderCodeForUpdate(orderCode)
+                .orElseThrow(() -> new NotFoundException("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+
+        if (order.getUserId() == null || !order.getUserId().equals(user.id())) {
+            throw new NotFoundException("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.");
+        }
+        if (order.getPaymentMethod() != PaymentMethod.SEPAY) {
+            throw new ConflictException("PAYMENT_RETRY_NOT_ALLOWED", "Chỉ hỗ trợ tạo lại phiên thanh toán cho đơn SePay.");
+        }
+        if (order.getStatus() != OrderStatus.PENDING || order.getPaymentStatus() != PaymentStatus.UNPAID) {
+            throw new ConflictException("PAYMENT_RETRY_NOT_ALLOWED", "Đơn hàng không còn ở trạng thái chờ thanh toán.");
+        }
+        if (order.getPaymentExpiresAt() == null || !Instant.now(clock).isBefore(order.getPaymentExpiresAt())) {
+            throw new ConflictException("PAYMENT_SESSION_EXPIRED", "Phiên thanh toán của đơn hàng đã hết hạn.");
+        }
+
+        return paymentApi.retrySePayPayment(order.getId(), order.getOrderCode(), order.getTotalAmount());
+    }
+
+    @Transactional
+    public void expireOrderById(Long orderId, String reason) {
+        Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
+        if (order == null || order.getStatus() != OrderStatus.PENDING) {
+            return;
+        }
+        if (order.getPaymentMethod() == PaymentMethod.SEPAY && order.getPaymentStatus() != PaymentStatus.UNPAID) {
+            return;
+        }
+
+        OrderStatus previous = order.getStatus();
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelReason(reason);
+        order.setCancelledBy(ActorType.SYSTEM);
+        orderRepository.save(order);
+
+        orderSupport.restockOrderItems(order.getId());
+        paymentApi.markOrderPaymentsTerminal(order.getId(), PaymentTransactionStatus.EXPIRED);
+        orderSupport.recordHistory(order.getId(), previous, OrderStatus.CANCELLED, ActorType.SYSTEM, null, reason);
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                order.getId(),
+                order.getOrderCode(),
+                order.getUserId(),
+                order.getGuestEmail(),
+                previous.name(),
+                OrderStatus.CANCELLED.name(),
+                reason
+        ));
+    }
+
+    @Transactional
+    public OrderDetailResponse transitionOrderStatus(
+            String actorFirebaseUid,
+            String orderCode,
+            TransitionOrderStatusRequest request
+    ) {
+        AuthenticatedUser actor = identityApi.requireActiveUser(actorFirebaseUid);
+        ActorType actorType = "ADMIN".equals(actor.role()) ? ActorType.ADMIN : ActorType.STAFF;
+
+        Order order = orderRepository.findByOrderCodeForUpdate(orderCode)
+                .orElseThrow(() -> new NotFoundException("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+
+        OrderStatus previous = order.getStatus();
+        OrderStatus target = request.targetStatus();
+        boolean hasReturnedShipment = target == OrderStatus.DELIVERY_FAILED
+                && shipmentRepository.existsByOrderIdAndStatus(order.getId(), ShipmentStatus.RETURNED);
+
+        stateMachine.validateTransition(previous, target, hasReturnedShipment);
+
+        String reason = normalizeBlankToNull(request.reason());
+        order.setStatus(target);
+        if (target == OrderStatus.CANCELLED || target == OrderStatus.REJECTED) {
+            order.setCancelReason(reason);
+            order.setCancelledBy(actorType);
+            paymentApi.markOrderPaymentsTerminal(order.getId(), PaymentTransactionStatus.CANCELLED);
+        }
+        if (target == OrderStatus.COMPLETED
+                && order.getPaymentMethod() == PaymentMethod.COD
+                && order.getPaymentStatus() == PaymentStatus.UNPAID) {
+            Instant now = Instant.now(clock);
+            order.setPaymentStatus(PaymentStatus.PAID);
+            paymentApi.markCodPaymentSucceeded(order.getId(), now);
+        }
+        orderRepository.save(order);
+
+        if (stateMachine.shouldRestockOnTransition(target, request.restock())) {
+            orderSupport.restockOrderItems(order.getId());
+        }
+
+        orderSupport.recordHistory(order.getId(), previous, target, actorType, actor.id(), reason);
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                order.getId(),
+                order.getOrderCode(),
+                order.getUserId(),
+                order.getGuestEmail(),
+                previous.name(),
+                target.name(),
+                reason
+        ));
+
+        return orderSupport.buildOrderDetail(order);
+    }
+}

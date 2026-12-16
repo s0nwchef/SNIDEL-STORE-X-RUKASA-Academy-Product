@@ -1,4 +1,4 @@
-package com.snidel.store.payment.domain;
+package com.snidel.store.payment.api;
 
 public enum PaymentStatus {
     UNPAID,

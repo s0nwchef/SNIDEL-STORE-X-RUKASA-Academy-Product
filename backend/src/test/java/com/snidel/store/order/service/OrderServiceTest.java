@@ -16,6 +16,7 @@ import com.snidel.store.order.dto.request.PlaceGuestOrderRequest;
 import com.snidel.store.order.dto.request.PlaceOrderRequest;
 import com.snidel.store.order.dto.response.OrderDetailResponse;
 import com.snidel.store.order.dto.response.PlaceOrderResponse;
+import com.snidel.store.order.listener.PaymentWebhookVerifiedListener;
 import com.snidel.store.order.entity.Order;
 import com.snidel.store.order.entity.OrderItem;
 import com.snidel.store.order.repository.OrderItemRepository;
@@ -24,8 +25,8 @@ import com.snidel.store.order.repository.OrderStatusHistoryRepository;
 import com.snidel.store.order.repository.ShipmentRepository;
 import com.snidel.store.payment.api.PaymentApi;
 import com.snidel.store.payment.api.PaymentSessionResponse;
-import com.snidel.store.payment.domain.PaymentMethod;
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentStatus;
 import com.snidel.store.payment.domain.PaymentTransactionStatus;
 import com.snidel.store.shared.config.SePayProperties;
 import com.snidel.store.shared.event.PaymentWebhookVerifiedEvent;
@@ -38,8 +39,13 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -52,6 +58,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,25 +75,48 @@ class OrderServiceTest {
     @Mock private CartApi cartApi;
     @Mock private PaymentApi paymentApi;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private TransactionTemplate transactionTemplate;
 
-    private OrderService orderService;
+    private OrderPlacementService placementService;
+    private OrderQueryService queryService;
+    private OrderLifecycleService lifecycleService;
+    private PaymentWebhookVerifiedListener paymentWebhookVerifiedListener;
 
     @BeforeEach
     void setUp() {
         SePayProperties props = new SePayProperties("merchant", "secret", "https://pay-sandbox.sepay.vn/v1/checkout/init", 300, 30);
-        orderService = new OrderService(
+        Clock clock = Clock.systemUTC();
+        OrderSupport support = new OrderSupport(
+                orderItemRepository, historyRepository, shipmentRepository, catalogApi);
+        placementService = new OrderPlacementService(
                 orderRepository,
                 orderItemRepository,
-                historyRepository,
-                shipmentRepository,
-                new OrderStateMachine(),
+                support,
                 identityApi,
                 catalogApi,
                 cartApi,
                 paymentApi,
                 props,
-                eventPublisher
+                eventPublisher,
+                transactionTemplate,
+                clock
         );
+        queryService = new OrderQueryService(orderRepository, orderItemRepository, support, identityApi);
+        lifecycleService = new OrderLifecycleService(
+                orderRepository,
+                shipmentRepository,
+                support,
+                new OrderStateMachine(),
+                identityApi,
+                paymentApi,
+                eventPublisher,
+                clock
+        );
+        paymentWebhookVerifiedListener = new PaymentWebhookVerifiedListener(orderRepository);
+        lenient().when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
+            TransactionCallback<?> callback = invocation.getArgument(0);
+            return callback.doInTransaction(mock(TransactionStatus.class));
+        });
     }
 
     private VariantSnapshot variant(Long id, BigDecimal price) {
@@ -117,7 +148,7 @@ class OrderServiceTest {
         when(paymentApi.initiatePayment(eq(99L), any(), eq(PaymentMethod.COD), eq(new BigDecimal("2500000"))))
                 .thenReturn(new PaymentSessionResponse(PaymentMethod.COD, false, null, null));
 
-        PlaceOrderResponse res = orderService.placeOrder(
+        PlaceOrderResponse res = placementService.placeOrder(
                 "uid-1",
                 new PlaceOrderRequest(5L, null, null, null, PaymentMethod.COD, "Note"),
                 null
@@ -156,7 +187,7 @@ class OrderServiceTest {
                 "guest@snidel.vn", "0909123456", "My", "0909123456", "Q1",
                 PaymentMethod.SEPAY, null, List.of(new GuestOrderItemInput(1L, 1))
         );
-        assertThatThrownBy(() -> orderService.placeGuestOrder(conflictReq, "idem-1"))
+        assertThatThrownBy(() -> placementService.placeGuestOrder(conflictReq, "idem-1"))
                 .isInstanceOf(ConflictException.class);
     }
 
@@ -177,14 +208,14 @@ class OrderServiceTest {
         order.setId(2L);
         when(orderRepository.findByOrderCode("SO-2026-222222")).thenReturn(Optional.of(order));
 
-        assertThatThrownBy(() -> orderService.lookupGuestOrder(new GuestOrderLookupRequest("SO-2026-222222", "wrong@snidel.vn")))
+        assertThatThrownBy(() -> queryService.lookupGuestOrder(new GuestOrderLookupRequest("SO-2026-222222", "wrong@snidel.vn")))
                 .isInstanceOf(NotFoundException.class);
 
         when(orderItemRepository.findByOrderIdOrderByIdAsc(2L)).thenReturn(List.of());
         when(shipmentRepository.findByOrderIdOrderByCreatedAtAscIdAsc(2L)).thenReturn(List.of());
         when(historyRepository.findByOrderIdOrderByCreatedAtAscIdAsc(2L)).thenReturn(List.of());
 
-        OrderDetailResponse found = orderService.lookupGuestOrder(new GuestOrderLookupRequest("SO-2026-222222", "0909123456"));
+        OrderDetailResponse found = queryService.lookupGuestOrder(new GuestOrderLookupRequest("SO-2026-222222", "0909123456"));
         assertThat(found.orderCode()).isEqualTo("SO-2026-222222");
     }
 
@@ -215,7 +246,7 @@ class OrderServiceTest {
         when(shipmentRepository.findByOrderIdOrderByCreatedAtAscIdAsc(3L)).thenReturn(List.of());
         when(historyRepository.findByOrderIdOrderByCreatedAtAscIdAsc(3L)).thenReturn(List.of());
 
-        OrderDetailResponse res = orderService.cancelMyOrder("uid-1", "SO-2026-333333", new CancelOrderRequest("Đổi ý"));
+        OrderDetailResponse res = lifecycleService.cancelMyOrder("uid-1", "SO-2026-333333", new CancelOrderRequest("Đổi ý"));
 
         assertThat(res.status()).isEqualTo(OrderStatus.CANCELLED);
         verify(catalogApi).increaseStock(7L, 1);
@@ -242,11 +273,54 @@ class OrderServiceTest {
         expired.setId(4L);
         when(orderRepository.findByOrderCodeForUpdate("SO-2026-444444")).thenReturn(Optional.of(expired));
 
-        assertThatThrownBy(() -> orderService.retryPayment("uid-1", "SO-2026-444444"))
+        assertThatThrownBy(() -> lifecycleService.retryPayment("uid-1", "SO-2026-444444"))
                 .isInstanceOf(ConflictException.class);
 
         when(orderRepository.findByIdForUpdate(4L)).thenReturn(Optional.of(expired));
-        orderService.onPaymentWebhookVerified(new PaymentWebhookVerifiedEvent(4L, "SO-2026-444444", 10L, new BigDecimal("2000000"), false));
+        paymentWebhookVerifiedListener.onPaymentWebhookVerified(new PaymentWebhookVerifiedEvent(4L, "SO-2026-444444", 10L, new BigDecimal("2000000"), false));
         assertThat(expired.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+    }
+
+    @Test
+    void placeOrder_whenConcurrentInsertHitsUniqueKey_replaysExistingOrderInsteadOfThrowing() {
+        when(identityApi.requireActiveUser("uid-1"))
+                .thenReturn(new AuthenticatedUser(1L, "uid-1", "a@snidel.vn", "Anh", "CUSTOMER", false));
+        when(cartApi.getCartItemsForCheckout(1L)).thenReturn(List.of(new CartCheckoutItem(1L, 10L, 1)));
+        when(identityApi.findAddressSnapshot(1L, 5L))
+                .thenReturn(Optional.of(new AddressSnapshot(5L, "Anh", "0909123456", "72 Le Thanh Ton, Q1")));
+        when(catalogApi.findVariantSnapshots(anyCollection())).thenReturn(Map.of(
+                10L, variant(10L, new BigDecimal("1500000"))));
+        when(orderRepository.saveAndFlush(any(Order.class)))
+                .thenThrow(new DataIntegrityViolationException("Duplicate entry for key 'uk_orders_user_idem'"));
+
+        Order winner = Order.builder()
+                .orderCode("SO-2026-555555")
+                .userId(1L)
+                .status(OrderStatus.PENDING)
+                .paymentMethod(PaymentMethod.COD)
+                .paymentStatus(PaymentStatus.UNPAID)
+                .subtotal(new BigDecimal("1500000"))
+                .shippingFee(new BigDecimal("30000"))
+                .totalAmount(new BigDecimal("1530000"))
+                .recipientName("Anh")
+                .recipientPhone("0909123456")
+                .shippingAddressSnapshot("Q1")
+                .build();
+        winner.setId(55L);
+        when(orderRepository.findByUserIdAndIdempotencyKey(1L, "idem-race"))
+                .thenReturn(Optional.empty(), Optional.of(winner));
+        when(orderItemRepository.findByOrderIdOrderByIdAsc(55L)).thenReturn(List.of());
+        when(shipmentRepository.findByOrderIdOrderByCreatedAtAscIdAsc(55L)).thenReturn(List.of());
+        when(historyRepository.findByOrderIdOrderByCreatedAtAscIdAsc(55L)).thenReturn(List.of());
+
+        PlaceOrderResponse res = placementService.placeOrder(
+                "uid-1",
+                new PlaceOrderRequest(5L, null, null, null, PaymentMethod.COD, null),
+                "idem-race"
+        );
+
+        assertThat(res.order().orderCode()).isEqualTo("SO-2026-555555");
+        assertThat(res.payment().requiresRedirect()).isFalse();
+        verify(cartApi, org.mockito.Mockito.never()).clearCartByUserId(1L);
     }
 }

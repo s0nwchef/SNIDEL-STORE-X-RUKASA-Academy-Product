@@ -2,8 +2,8 @@ package com.snidel.store.order.entity;
 
 import com.snidel.store.order.domain.ActorType;
 import com.snidel.store.order.domain.OrderStatus;
-import com.snidel.store.payment.domain.PaymentMethod;
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityListeners;

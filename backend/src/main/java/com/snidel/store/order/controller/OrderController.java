@@ -8,7 +8,9 @@ import com.snidel.store.order.dto.request.PlaceOrderRequest;
 import com.snidel.store.order.dto.response.OrderDetailResponse;
 import com.snidel.store.order.dto.response.OrderSummaryResponse;
 import com.snidel.store.order.dto.response.PlaceOrderResponse;
-import com.snidel.store.order.service.OrderService;
+import com.snidel.store.order.service.OrderLifecycleService;
+import com.snidel.store.order.service.OrderPlacementService;
+import com.snidel.store.order.service.OrderQueryService;
 import com.snidel.store.payment.api.PaymentSessionResponse;
 import com.snidel.store.shared.dto.PageResponse;
 import jakarta.validation.Valid;
@@ -31,7 +33,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class OrderController {
 
-    private final OrderService orderService;
+    private final OrderPlacementService orderPlacementService;
+    private final OrderQueryService orderQueryService;
+    private final OrderLifecycleService orderLifecycleService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -40,7 +44,7 @@ public class OrderController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody PlaceOrderRequest request
     ) {
-        return orderService.placeOrder(jwt.getSubject(), request, idempotencyKey);
+        return orderPlacementService.placeOrder(jwt.getSubject(), request, idempotencyKey);
     }
 
     @GetMapping
@@ -50,7 +54,7 @@ public class OrderController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        return orderService.listMyOrders(jwt.getSubject(), status, page, size);
+        return orderQueryService.listMyOrders(jwt.getSubject(), status, page, size);
     }
 
     @PostMapping("/guest")
@@ -59,12 +63,12 @@ public class OrderController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody PlaceGuestOrderRequest request
     ) {
-        return orderService.placeGuestOrder(request, idempotencyKey);
+        return orderPlacementService.placeGuestOrder(request, idempotencyKey);
     }
 
     @PostMapping("/guest/lookup")
     public OrderDetailResponse lookupGuestOrder(@Valid @RequestBody GuestOrderLookupRequest request) {
-        return orderService.lookupGuestOrder(request);
+        return orderQueryService.lookupGuestOrder(request);
     }
 
     @GetMapping("/{orderCode}")
@@ -72,7 +76,7 @@ public class OrderController {
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable String orderCode
     ) {
-        return orderService.getMyOrderDetail(jwt.getSubject(), orderCode);
+        return orderQueryService.getMyOrderDetail(jwt.getSubject(), orderCode);
     }
 
     @PostMapping("/{orderCode}/cancel")
@@ -81,7 +85,7 @@ public class OrderController {
             @PathVariable String orderCode,
             @RequestBody(required = false) @Valid CancelOrderRequest request
     ) {
-        return orderService.cancelMyOrder(jwt.getSubject(), orderCode, request);
+        return orderLifecycleService.cancelMyOrder(jwt.getSubject(), orderCode, request);
     }
 
     @PostMapping("/{orderCode}/payment/retry")
@@ -89,6 +93,6 @@ public class OrderController {
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable String orderCode
     ) {
-        return orderService.retryPayment(jwt.getSubject(), orderCode);
+        return orderLifecycleService.retryPayment(jwt.getSubject(), orderCode);
     }
 }

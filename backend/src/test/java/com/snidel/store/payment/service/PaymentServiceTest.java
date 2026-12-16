@@ -3,8 +3,8 @@ package com.snidel.store.payment.service;
 import com.snidel.store.identity.api.IdentityApi;
 import com.snidel.store.payment.api.PaymentSessionResponse;
 import com.snidel.store.payment.api.RefundResult;
-import com.snidel.store.payment.domain.PaymentMethod;
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentStatus;
 import com.snidel.store.payment.domain.PaymentTransactionStatus;
 import com.snidel.store.payment.domain.PaymentTransactionType;
 import com.snidel.store.payment.entity.PaymentTransaction;
@@ -23,8 +23,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -58,7 +60,9 @@ class PaymentServiceTest {
                 sePayProperties,
                 identityApi,
                 jdbcClient,
-                eventPublisher
+                eventPublisher,
+                JsonMapper.builder().build(),
+                Clock.systemUTC()
         );
     }
 

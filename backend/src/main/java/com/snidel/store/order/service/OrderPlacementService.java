@@ -1,0 +1,366 @@
+package com.snidel.store.order.service;
+
+import com.snidel.store.cart.api.CartApi;
+import com.snidel.store.cart.api.CartCheckoutItem;
+import com.snidel.store.catalog.api.CatalogApi;
+import com.snidel.store.catalog.api.VariantSnapshot;
+import com.snidel.store.identity.api.AddressSnapshot;
+import com.snidel.store.identity.api.AuthenticatedUser;
+import com.snidel.store.identity.api.IdentityApi;
+import com.snidel.store.order.domain.ActorType;
+import com.snidel.store.order.domain.OrderStatus;
+import com.snidel.store.order.dto.request.GuestOrderItemInput;
+import com.snidel.store.order.dto.request.PlaceGuestOrderRequest;
+import com.snidel.store.order.dto.request.PlaceOrderRequest;
+import com.snidel.store.order.dto.response.PlaceOrderResponse;
+import com.snidel.store.order.entity.Order;
+import com.snidel.store.order.entity.OrderItem;
+import com.snidel.store.order.repository.OrderItemRepository;
+import com.snidel.store.order.repository.OrderRepository;
+import com.snidel.store.payment.api.PaymentApi;
+import com.snidel.store.payment.api.PaymentMethod;
+import com.snidel.store.payment.api.PaymentSessionResponse;
+import com.snidel.store.payment.api.PaymentStatus;
+import com.snidel.store.shared.config.SePayProperties;
+import com.snidel.store.shared.event.OrderPlacedEvent;
+import com.snidel.store.shared.exception.BadRequestException;
+import com.snidel.store.shared.exception.ConflictException;
+import com.snidel.store.shared.exception.NotFoundException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.Year;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import static com.snidel.store.shared.util.Texts.normalizeBlankToNull;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class OrderPlacementService {
+
+    private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("2000000");
+    private static final BigDecimal STANDARD_SHIPPING_FEE = new BigDecimal("30000");
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final OrderRepository orderRepository;
+    private final OrderItemRepository orderItemRepository;
+    private final OrderSupport orderSupport;
+    private final IdentityApi identityApi;
+    private final CatalogApi catalogApi;
+    private final CartApi cartApi;
+    private final PaymentApi paymentApi;
+    private final SePayProperties sePayProperties;
+    private final ApplicationEventPublisher eventPublisher;
+    private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
+
+    public PlaceOrderResponse placeOrder(String firebaseUid, PlaceOrderRequest request, String idempotencyKey) {
+        String normalizedIdem = normalizeBlankToNull(idempotencyKey);
+        try {
+            return transactionTemplate.execute(status ->
+                    placeOrderInTransaction(firebaseUid, request, normalizedIdem));
+        } catch (DataIntegrityViolationException ex) {
+            Long userId = identityApi.requireActiveUser(firebaseUid).id();
+            PlaceOrderResponse replay = replayExistingOrder(
+                    normalizedIdem, request.paymentMethod(), userId, null);
+            if (replay != null) {
+                log.info("Idempotent replay after concurrent order insert for idempotencyKey={}", normalizedIdem);
+                return replay;
+            }
+            throw ex;
+        }
+    }
+
+    private PlaceOrderResponse placeOrderInTransaction(
+            String firebaseUid,
+            PlaceOrderRequest request,
+            String normalizedIdem
+    ) {
+        AuthenticatedUser user = identityApi.requireActiveUser(firebaseUid);
+
+        PlaceOrderResponse existingReplay = replayExistingOrder(
+                normalizedIdem, request.paymentMethod(), user.id(), null);
+        if (existingReplay != null) {
+            return existingReplay;
+        }
+
+        List<CartCheckoutItem> cartItems = cartApi.getCartItemsForCheckout(user.id());
+        if (cartItems.isEmpty()) {
+            throw new BadRequestException("EMPTY_CART", "Giỏ hàng của bạn đang trống.", "items");
+        }
+
+        ShippingInfo shipping = resolveShippingInfo(user.id(), request);
+        List<LineInput> lines = cartItems.stream()
+                .map(ci -> new LineInput(ci.variantId(), ci.quantity()))
+                .toList();
+
+        PlaceOrderResponse response = createOrderInternal(
+                user.id(),
+                null,
+                null,
+                user.email(),
+                shipping,
+                request.paymentMethod(),
+                normalizeBlankToNull(request.note()),
+                normalizedIdem,
+                lines
+        );
+
+        cartApi.clearCartByUserId(user.id());
+        return response;
+    }
+
+    public PlaceOrderResponse placeGuestOrder(PlaceGuestOrderRequest request, String idempotencyKey) {
+        String normalizedEmail = request.guestEmail().trim().toLowerCase(Locale.ROOT);
+        String normalizedIdem = normalizeBlankToNull(idempotencyKey);
+        try {
+            return transactionTemplate.execute(status ->
+                    placeGuestOrderInTransaction(request, normalizedEmail, normalizedIdem));
+        } catch (DataIntegrityViolationException ex) {
+            PlaceOrderResponse replay = replayExistingOrder(
+                    normalizedIdem, request.paymentMethod(), null, normalizedEmail);
+            if (replay != null) {
+                log.info("Idempotent replay after concurrent guest order insert for idempotencyKey={}", normalizedIdem);
+                return replay;
+            }
+            throw ex;
+        }
+    }
+
+    private PlaceOrderResponse placeGuestOrderInTransaction(
+            PlaceGuestOrderRequest request,
+            String normalizedEmail,
+            String normalizedIdem
+    ) {
+        String normalizedPhone = request.guestPhone().trim();
+
+        PlaceOrderResponse existingReplay = replayExistingOrder(
+                normalizedIdem, request.paymentMethod(), null, normalizedEmail);
+        if (existingReplay != null) {
+            return existingReplay;
+        }
+
+        // Gộp số lượng nếu guest gửi trùng variantId
+        Map<Long, Integer> mergedQty = new LinkedHashMap<>();
+        for (GuestOrderItemInput item : request.items()) {
+            mergedQty.merge(item.variantId(), item.quantity(), Integer::sum);
+        }
+        List<LineInput> lines = mergedQty.entrySet().stream()
+                .map(e -> new LineInput(e.getKey(), e.getValue()))
+                .toList();
+
+        ShippingInfo shipping = new ShippingInfo(
+                request.recipientName().trim(),
+                request.recipientPhone().trim(),
+                request.shippingAddress().trim()
+        );
+
+        return createOrderInternal(
+                null,
+                normalizedEmail,
+                normalizedPhone,
+                normalizedEmail,
+                shipping,
+                request.paymentMethod(),
+                normalizeBlankToNull(request.note()),
+                normalizedIdem,
+                lines
+        );
+    }
+
+    /**
+     * Đọc lại đơn đã tồn tại cho cùng Idempotency-Key. Chạy ngoài transaction đã rollback
+     * nên repository tự mở transaction mới; trả {@code null} nếu chưa có đơn nào.
+     */
+    private PlaceOrderResponse replayExistingOrder(
+            String normalizedIdem,
+            PaymentMethod paymentMethod,
+            Long userId,
+            String guestEmail
+    ) {
+        if (normalizedIdem == null) {
+            return null;
+        }
+        Order existing = userId != null
+                ? orderRepository.findByUserIdAndIdempotencyKey(userId, normalizedIdem).orElse(null)
+                : orderRepository.findByGuestEmailAndIdempotencyKey(guestEmail, normalizedIdem).orElse(null);
+        if (existing == null) {
+            return null;
+        }
+        if (existing.getPaymentMethod() != paymentMethod) {
+            throw new ConflictException(
+                    "IDEMPOTENCY_CONFLICT",
+                    "Idempotency-Key đã được sử dụng với dữ liệu đơn hàng khác."
+            );
+        }
+        return new PlaceOrderResponse(
+                orderSupport.buildOrderDetail(existing),
+                new PaymentSessionResponse(existing.getPaymentMethod(), false, null, null)
+        );
+    }
+
+    private PlaceOrderResponse createOrderInternal(
+            Long userId,
+            String guestEmail,
+            String guestPhone,
+            String notificationEmail,
+            ShippingInfo shipping,
+            PaymentMethod paymentMethod,
+            String note,
+            String idempotencyKey,
+            List<LineInput> rawLines
+    ) {
+        // Sắp xếp theo variantId ASC để tránh deadlock khi trừ kho đồng thời
+        List<LineInput> sortedLines = rawLines.stream()
+                .sorted(Comparator.comparing(LineInput::variantId))
+                .toList();
+
+        List<Long> variantIds = sortedLines.stream().map(LineInput::variantId).toList();
+        Map<Long, VariantSnapshot> snapshots = catalogApi.findVariantSnapshots(variantIds);
+
+        BigDecimal subtotal = BigDecimal.ZERO;
+        List<PreparedLine> preparedLines = new ArrayList<>(sortedLines.size());
+
+        for (LineInput line : sortedLines) {
+            VariantSnapshot snap = snapshots.get(line.variantId());
+            if (snap == null) {
+                throw new NotFoundException("VARIANT_NOT_FOUND", "Không tìm thấy phiên bản sản phẩm #" + line.variantId() + ".");
+            }
+            if (!snap.active()) {
+                throw new ConflictException("VARIANT_UNAVAILABLE", "Sản phẩm " + snap.productName() + " hiện không còn kinh doanh.");
+            }
+            // Trừ tồn kho nguyên tử (atomic UPDATE stock = stock - qty WHERE stock >= qty)
+            catalogApi.decreaseStockOrThrow(line.variantId(), line.quantity());
+
+            BigDecimal lineTotal = snap.unitPrice().multiply(BigDecimal.valueOf(line.quantity()));
+            subtotal = subtotal.add(lineTotal);
+            preparedLines.add(new PreparedLine(snap, line.quantity(), lineTotal));
+        }
+
+        BigDecimal shippingFee = subtotal.compareTo(FREE_SHIPPING_THRESHOLD) >= 0
+                ? BigDecimal.ZERO
+                : STANDARD_SHIPPING_FEE;
+        BigDecimal discountAmount = BigDecimal.ZERO;
+        BigDecimal totalAmount = subtotal.add(shippingFee).subtract(discountAmount);
+
+        Instant paymentExpiresAt = paymentMethod == PaymentMethod.SEPAY
+                ? Instant.now(clock).plus(sePayProperties.checkoutTtlMinutes(), ChronoUnit.MINUTES)
+                : null;
+
+        String orderCode = generateUniqueOrderCode();
+        Order order = Order.builder()
+                .orderCode(orderCode)
+                .userId(userId)
+                .guestEmail(guestEmail)
+                .guestPhone(guestPhone)
+                .status(OrderStatus.PENDING)
+                .paymentMethod(paymentMethod)
+                .paymentStatus(PaymentStatus.UNPAID)
+                .paymentExpiresAt(paymentExpiresAt)
+                .subtotal(subtotal)
+                .shippingFee(shippingFee)
+                .discountAmount(discountAmount)
+                .totalAmount(totalAmount)
+                .recipientName(shipping.recipientName())
+                .recipientPhone(shipping.recipientPhone())
+                .shippingAddressSnapshot(shipping.shippingAddress())
+                .note(note)
+                .idempotencyKey(idempotencyKey)
+                .build();
+        Order savedOrder = orderRepository.saveAndFlush(order);
+
+        List<OrderItem> entities = new ArrayList<>(preparedLines.size());
+        for (PreparedLine pl : preparedLines) {
+            VariantSnapshot s = pl.snapshot();
+            entities.add(OrderItem.builder()
+                    .orderId(savedOrder.getId())
+                    .productId(s.productId())
+                    .variantId(s.variantId())
+                    .productNameSnapshot(s.productName())
+                    .skuSnapshot(s.sku())
+                    .colorSnapshot(s.colorName())
+                    .sizeSnapshot(s.size())
+                    .imageUrlSnapshot(s.imageUrl())
+                    .unitPrice(s.unitPrice())
+                    .quantity(pl.quantity())
+                    .lineTotal(pl.lineTotal())
+                    .build());
+        }
+        orderItemRepository.saveAll(entities);
+        orderSupport.recordHistory(savedOrder.getId(), null, OrderStatus.PENDING, ActorType.CUSTOMER, userId, "Đơn hàng mới được tạo.");
+
+        PaymentSessionResponse paymentSession = paymentApi.initiatePayment(
+                savedOrder.getId(),
+                savedOrder.getOrderCode(),
+                paymentMethod,
+                totalAmount
+        );
+
+        eventPublisher.publishEvent(new OrderPlacedEvent(
+                savedOrder.getId(),
+                savedOrder.getOrderCode(),
+                savedOrder.getUserId(),
+                notificationEmail,
+                savedOrder.getTotalAmount(),
+                paymentMethod.name()
+        ));
+
+        return new PlaceOrderResponse(orderSupport.buildOrderDetail(savedOrder), paymentSession);
+    }
+
+    private ShippingInfo resolveShippingInfo(Long userId, PlaceOrderRequest request) {
+        if (request.addressId() != null) {
+            AddressSnapshot addr = identityApi.findAddressSnapshot(userId, request.addressId())
+                    .orElseThrow(() -> new NotFoundException("ADDRESS_NOT_FOUND", "Không tìm thấy địa chỉ giao hàng đã chọn."));
+            return new ShippingInfo(addr.recipientName(), addr.phone(), addr.formattedAddress());
+        }
+        String name = normalizeBlankToNull(request.recipientName());
+        String phone = normalizeBlankToNull(request.recipientPhone());
+        String address = normalizeBlankToNull(request.shippingAddress());
+        if (name == null || phone == null || address == null) {
+            throw new BadRequestException(
+                    "SHIPPING_ADDRESS_REQUIRED",
+                    "Vui lòng chọn địa chỉ đã lưu hoặc điền đầy đủ người nhận, SĐT và địa chỉ giao hàng.",
+                    "addressId"
+            );
+        }
+        return new ShippingInfo(name, phone, address);
+    }
+
+    private String generateUniqueOrderCode() {
+        int year = Year.now(clock.withZone(ZoneOffset.UTC)).getValue();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            int seq = 100000 + RANDOM.nextInt(900000);
+            String candidate = "SO-" + year + "-" + seq;
+            if (!orderRepository.existsByOrderCode(candidate)) {
+                return candidate;
+            }
+        }
+        return "SO-" + year + "-" + (Instant.now(clock).toEpochMilli() % 1_000_000L);
+    }
+
+    private record LineInput(Long variantId, int quantity) {
+    }
+
+    private record PreparedLine(VariantSnapshot snapshot, int quantity, BigDecimal lineTotal) {
+    }
+
+    private record ShippingInfo(String recipientName, String recipientPhone, String shippingAddress) {
+    }
+}

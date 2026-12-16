@@ -1,6 +1,6 @@
 package com.snidel.store.payment.api;
 
-import com.snidel.store.payment.domain.PaymentMethod;
+import com.snidel.store.payment.api.PaymentMethod;
 
 import java.util.Map;
 

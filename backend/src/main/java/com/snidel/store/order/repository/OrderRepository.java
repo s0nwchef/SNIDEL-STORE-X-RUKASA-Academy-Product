@@ -2,7 +2,7 @@ package com.snidel.store.order.repository;
 
 import com.snidel.store.order.domain.OrderStatus;
 import com.snidel.store.order.entity.Order;
-import com.snidel.store.payment.domain.PaymentStatus;
+import com.snidel.store.payment.api.PaymentStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -53,8 +53,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("""
             SELECT o.id FROM Order o
             WHERE o.status = com.snidel.store.order.domain.OrderStatus.PENDING
-              AND o.paymentMethod = com.snidel.store.payment.domain.PaymentMethod.SEPAY
-              AND o.paymentStatus = com.snidel.store.payment.domain.PaymentStatus.UNPAID
+              AND o.paymentMethod = com.snidel.store.payment.api.PaymentMethod.SEPAY
+              AND o.paymentStatus = com.snidel.store.payment.api.PaymentStatus.UNPAID
               AND o.paymentExpiresAt IS NOT NULL
               AND o.paymentExpiresAt < :now
             """)
@@ -63,7 +63,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("""
             SELECT o.id FROM Order o
             WHERE o.status = com.snidel.store.order.domain.OrderStatus.PENDING
-              AND o.paymentMethod = com.snidel.store.payment.domain.PaymentMethod.COD
+              AND o.paymentMethod = com.snidel.store.payment.api.PaymentMethod.COD
               AND o.createdAt < :cutoff
             """)
     List<Long> findStaleCodOrderIds(@Param("cutoff") Instant cutoff);
