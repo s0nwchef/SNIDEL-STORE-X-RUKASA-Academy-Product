@@ -47,10 +47,10 @@ public class AdminUserController {
     ) {
         return identityApi.adminCreateUser(
                 jwt.getSubject(),
-                request.firebaseUid(),
                 request.email(),
                 request.fullName(),
                 request.phone(),
+                request.password(),
                 request.role()
         );
     }

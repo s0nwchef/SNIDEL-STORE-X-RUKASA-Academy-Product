@@ -2,6 +2,8 @@ package com.snidel.store.shared.config;
 
 import com.snidel.store.shared.security.UserAuthSnapshot;
 import com.snidel.store.shared.security.UserAuthorityProvider;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.nimbusds.jwt.SignedJWT;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -19,14 +21,20 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
@@ -35,7 +43,11 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import tools.jackson.databind.json.JsonMapper;
 
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,9 +55,12 @@ import java.util.Map;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({CorsProperties.class, FirebaseAuthProperties.class})
+@EnableConfigurationProperties({CorsProperties.class, FirebaseAuthProperties.class, StaffJwtProperties.class})
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+    private static final String STAFF_JWT_ISSUER = "snidel-staff-auth";
+    private static final String STAFF_HMAC_ALGORITHM = "HmacSHA256";
 
     private final JsonMapper jsonMapper;
 
@@ -102,7 +117,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/orders/guest",
                                 "/api/v1/orders/guest/lookup",
-                                "/api/v1/payments/sepay/webhook"
+                                "/api/v1/payments/sepay/webhook",
+                                "/api/v1/staff/auth/login"
                         ).permitAll()
                         .requestMatchers("/api/v1/admin/users/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasAnyRole("STAFF", "ADMIN")
@@ -113,8 +129,18 @@ public class SecurityConfig {
     }
 
     @Bean
-    public JwtDecoder jwtDecoder(FirebaseAuthProperties firebaseProps) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(firebaseProps.jwkSetUri()).build();
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public JwtEncoder staffJwtEncoder(StaffJwtProperties staffJwtProps) {
+        return new NimbusJwtEncoder(new ImmutableSecret<>(staffSecretKey(staffJwtProps)));
+    }
+
+    @Bean
+    public JwtDecoder jwtDecoder(FirebaseAuthProperties firebaseProps, StaffJwtProperties staffJwtProps) {
+        NimbusJwtDecoder firebaseDecoder = NimbusJwtDecoder.withJwkSetUri(firebaseProps.jwkSetUri()).build();
         String expectedIssuer = "https://securetoken.google.com/" + firebaseProps.projectId();
         OAuth2TokenValidator<Jwt> withIssuer = JwtValidators.createDefaultWithIssuer(expectedIssuer);
         OAuth2TokenValidator<Jwt> withAudience = jwt -> {
@@ -126,8 +152,31 @@ public class SecurityConfig {
                     new OAuth2Error("invalid_token", "Audience không khớp Firebase project", null)
             );
         };
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(withIssuer, withAudience));
-        return decoder;
+        firebaseDecoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(withIssuer, withAudience));
+
+        NimbusJwtDecoder staffDecoder = NimbusJwtDecoder.withSecretKey(staffSecretKey(staffJwtProps))
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+        staffDecoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(STAFF_JWT_ISSUER));
+
+        return token -> STAFF_JWT_ISSUER.equals(readIssuer(token))
+                ? staffDecoder.decode(token)
+                : firebaseDecoder.decode(token);
+    }
+
+    private static String readIssuer(String token) {
+        try {
+            return SignedJWT.parse(token).getJWTClaimsSet().getIssuer();
+        } catch (ParseException ex) {
+            throw new JwtException("Token không hợp lệ.", ex);
+        }
+    }
+
+    private static SecretKey staffSecretKey(StaffJwtProperties staffJwtProps) {
+        return new SecretKeySpec(
+                staffJwtProps.secret().getBytes(StandardCharsets.UTF_8),
+                STAFF_HMAC_ALGORITHM
+        );
     }
 
     @Bean
@@ -135,7 +184,7 @@ public class SecurityConfig {
         CorsConfiguration cfg = new CorsConfiguration();
         List<String> origins = corsProperties.allowedOrigins() != null
                 ? corsProperties.allowedOrigins()
-                : List.of("http://localhost:5173", "http://localhost:8081");
+                : List.of("http://localhost:5173", "http://localhost:8081", "http://localhost:3001");
         cfg.setAllowedOrigins(origins);
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cfg.setAllowedHeaders(List.of("*"));

@@ -52,10 +52,13 @@ management:
 
 app:
   cors:
-    allowed-origins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:8081}
+    allowed-origins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:8081,http://localhost:3001}
   firebase:
     project-id: ${FIREBASE_PROJECT_ID:snidel-asa-ruka-store-f5174}
     jwk-set-uri: ${FIREBASE_JWK_SET_URI:https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com}
+  staff-jwt:
+    secret: ${STAFF_JWT_SECRET:snidel-staff-dev-secret-key-change-in-prod-32bytes!}
+    expiration-hours: ${STAFF_JWT_EXPIRATION_HOURS:12}
   sepay:
     merchant-id: ${SEPAY_MERCHANT_ID:snidel_sandbox_merchant}
     # No default on purpose: prod must provide SEPAY_SECRET_KEY. Dev profile supplies a local default.

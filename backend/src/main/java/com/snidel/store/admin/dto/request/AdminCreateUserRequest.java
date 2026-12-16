@@ -7,10 +7,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record AdminCreateUserRequest(
-        @NotBlank(message = "UID Firebase không được để trống.")
-        @Size(max = 128, message = "UID Firebase tối đa 128 ký tự.")
-        String firebaseUid,
-
         @NotBlank(message = "Email không được để trống.")
         @Email(message = "Email không đúng định dạng.")
         @Size(max = 255, message = "Email tối đa 255 ký tự.")
@@ -22,6 +18,10 @@ public record AdminCreateUserRequest(
 
         @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự.")
         String phone,
+
+        @NotBlank(message = "Mật khẩu không được để trống.")
+        @Size(min = 6, max = 128, message = "Mật khẩu phải có từ 6 đến 128 ký tự.")
+        String password,
 
         @NotNull(message = "Vai trò không được để trống.")
         UserRole role

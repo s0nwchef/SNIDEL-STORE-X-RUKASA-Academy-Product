@@ -76,6 +76,33 @@ paths:
         "423":
           $ref: "#/components/responses/Locked"
 
+  /api/v1/staff/auth/login:
+    post:
+      tags: [Identity]
+      summary: "[STAFF/ADMIN] Đăng nhập cổng quản trị bằng email và mật khẩu nội bộ"
+      operationId: staffLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffLoginRequest"
+      responses:
+        "200":
+          description: Đăng nhập thành công, trả về JWT nội bộ (HS256)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffLoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "423":
+          $ref: "#/components/responses/Locked"
+
   /api/v1/me:
     get:
       tags: [Identity]
@@ -1507,12 +1534,8 @@ components:
 
     AdminCreateUserRequest:
       type: object
-      required: [firebaseUid, email, fullName, role]
+      required: [email, fullName, password, role]
       properties:
-        firebaseUid:
-          type: string
-          minLength: 1
-          maxLength: 128
         email:
           type: string
           format: email
@@ -1527,8 +1550,38 @@ components:
             - string
             - "null"
           maxLength: 20
+        password:
+          type: string
+          minLength: 6
+          maxLength: 128
         role:
           $ref: "#/components/schemas/UserRole"
+
+    StaffLoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 255
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    StaffLoginResponse:
+      type: object
+      required: [accessToken, expiresAt, user]
+      properties:
+        accessToken:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/UserProfile"
 
     AdminUpdateUserRequest:
       type: object

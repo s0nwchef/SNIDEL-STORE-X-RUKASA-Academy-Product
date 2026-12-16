@@ -6,16 +6,20 @@ import com.snidel.store.identity.dto.request.AuthSyncRequest;
 import com.snidel.store.identity.dto.request.UpdateProfileRequest;
 import com.snidel.store.identity.dto.request.UpsertAddressRequest;
 import com.snidel.store.identity.dto.response.AddressResponse;
+import com.snidel.store.identity.dto.response.StaffLoginResponse;
 import com.snidel.store.identity.dto.response.UserProfileResponse;
 import com.snidel.store.identity.entity.User;
 import com.snidel.store.identity.entity.UserAddress;
 import com.snidel.store.identity.repository.UserAddressRepository;
 import com.snidel.store.identity.repository.UserRepository;
+import com.snidel.store.shared.config.StaffJwtProperties;
 import com.snidel.store.shared.event.UserSyncedEvent;
 import com.snidel.store.shared.exception.AccountLockedException;
 import com.snidel.store.shared.exception.BadRequestException;
 import com.snidel.store.shared.exception.ConflictException;
+import com.snidel.store.shared.exception.ForbiddenException;
 import com.snidel.store.shared.exception.NotFoundException;
+import com.snidel.store.shared.exception.UnauthorizedException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -23,9 +27,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,6 +53,12 @@ class IdentityServiceTest {
     private UserAddressRepository addressRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private PasswordEncoder passwordEncoder;
+    @Mock
+    private JwtEncoder staffJwtEncoder;
+    @Mock
+    private StaffJwtProperties staffJwtProperties;
 
     @InjectMocks
     private IdentityService identityService;
@@ -185,11 +200,18 @@ class IdentityServiceTest {
         return admin;
     }
 
+    private User buildStaffUser(Long id, String uid, String email, UserRole role, UserStatus status) {
+        User user = buildUser(id, uid, email, status);
+        user.setRole(role);
+        user.setPasswordHash("$2a$10$stored-hash");
+        return user;
+    }
+
     @Test
-    void adminCreateUser_staffRole_normalizesAndSavesActiveStaff() {
+    void adminCreateUser_staffRole_normalizesAndSavesActiveStaffWithHashedPassword() {
         when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
-        when(userRepository.findByFirebaseUid("uid-staff-new")).thenReturn(Optional.empty());
         when(userRepository.findByEmail("staff@example.com")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode("StaffPass@2026")).thenReturn("$2a$10$encoded-hash");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> {
             User saved = inv.getArgument(0);
             saved.setId(50L);
@@ -198,15 +220,15 @@ class IdentityServiceTest {
 
         UserProfileResponse response = identityService.adminCreateUser(
                 "uid-admin",
-                "  uid-staff-new  ",
                 "  Staff@Example.COM  ",
                 "  Nhân Viên Mới  ",
                 "   ",
+                "StaffPass@2026",
                 UserRole.STAFF
         );
 
         assertThat(response.id()).isEqualTo(50L);
-        assertThat(response.firebaseUid()).isEqualTo("uid-staff-new");
+        assertThat(response.firebaseUid()).startsWith("local:");
         assertThat(response.email()).isEqualTo("staff@example.com");
         assertThat(response.fullName()).isEqualTo("Nhân Viên Mới");
         assertThat(response.phone()).isNull();
@@ -215,8 +237,11 @@ class IdentityServiceTest {
 
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).save(userCaptor.capture());
-        assertThat(userCaptor.getValue().getRole()).isEqualTo(UserRole.STAFF);
-        assertThat(userCaptor.getValue().getStatus()).isEqualTo(UserStatus.ACTIVE);
+        User saved = userCaptor.getValue();
+        assertThat(saved.getRole()).isEqualTo(UserRole.STAFF);
+        assertThat(saved.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(saved.getPasswordHash()).isEqualTo("$2a$10$encoded-hash");
+        assertThat(saved.getFirebaseUid()).startsWith("local:");
     }
 
     @Test
@@ -225,10 +250,10 @@ class IdentityServiceTest {
 
         assertThatThrownBy(() -> identityService.adminCreateUser(
                 "uid-admin",
-                "uid-new",
                 "new@example.com",
                 "Khách hàng",
                 null,
+                "Secret123",
                 UserRole.CUSTOMER
         ))
                 .isInstanceOf(BadRequestException.class)
@@ -239,39 +264,17 @@ class IdentityServiceTest {
     }
 
     @Test
-    void adminCreateUser_duplicateFirebaseUid_throwsConflict() {
-        User existing = buildUser(22L, "uid-dup", "dup@example.com", UserStatus.ACTIVE);
-        when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
-        when(userRepository.findByFirebaseUid("uid-dup")).thenReturn(Optional.of(existing));
-
-        assertThatThrownBy(() -> identityService.adminCreateUser(
-                "uid-admin",
-                "uid-dup",
-                "new@example.com",
-                "Nhân viên mới",
-                null,
-                UserRole.STAFF
-        ))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("UID Firebase đã tồn tại")
-                .extracting(ex -> ((ConflictException) ex).getCode())
-                .isEqualTo("FIREBASE_UID_CONFLICT");
-        verify(userRepository, never()).save(any());
-    }
-
-    @Test
     void adminCreateUser_duplicateEmail_throwsConflict() {
         User existing = buildUser(23L, "uid-other", "dup@example.com", UserStatus.ACTIVE);
         when(userRepository.findByFirebaseUid("uid-admin")).thenReturn(Optional.of(buildAdmin()));
-        when(userRepository.findByFirebaseUid("uid-new")).thenReturn(Optional.empty());
         when(userRepository.findByEmail("dup@example.com")).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> identityService.adminCreateUser(
                 "uid-admin",
-                "uid-new",
                 " DUP@example.com ",
                 "Nhân viên mới",
                 null,
+                "Secret123",
                 UserRole.STAFF
         ))
                 .isInstanceOf(ConflictException.class)
@@ -279,5 +282,74 @@ class IdentityServiceTest {
                 .extracting(ex -> ((ConflictException) ex).getCode())
                 .isEqualTo("EMAIL_CONFLICT");
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void staffLogin_validAdminCredentials_returnsSignedTokenWithStaffClaims() {
+        User admin = buildStaffUser(2L, "local:seed-admin-001", "admin@snidel.vn", UserRole.ADMIN, UserStatus.ACTIVE);
+        when(userRepository.findByEmail("admin@snidel.vn")).thenReturn(Optional.of(admin));
+        when(passwordEncoder.matches("SnidelAdmin@2026", "$2a$10$stored-hash")).thenReturn(true);
+        when(staffJwtProperties.expirationHours()).thenReturn(12L);
+        when(staffJwtEncoder.encode(any())).thenReturn(Jwt.withTokenValue("signed-staff-token")
+                .header("alg", "HS256")
+                .subject("local:seed-admin-001")
+                .claim("role", "ADMIN")
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(43200))
+                .build());
+
+        Instant before = Instant.now();
+        StaffLoginResponse response = identityService.staffLogin(" Admin@Snidel.VN ", "SnidelAdmin@2026");
+
+        assertThat(response.accessToken()).isEqualTo("signed-staff-token");
+        assertThat(response.expiresAt()).isAfterOrEqualTo(before.plus(12, ChronoUnit.HOURS));
+        assertThat(response.user().id()).isEqualTo(2L);
+        assertThat(response.user().email()).isEqualTo("admin@snidel.vn");
+        assertThat(response.user().role()).isEqualTo(UserRole.ADMIN);
+
+        ArgumentCaptor<JwtEncoderParameters> paramsCaptor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
+        verify(staffJwtEncoder).encode(paramsCaptor.capture());
+        JwtClaimsSet claims = paramsCaptor.getValue().getClaims();
+        assertThat(claims.getClaimAsString("iss")).isEqualTo("snidel-staff-auth");
+        assertThat(claims.getSubject()).isEqualTo("local:seed-admin-001");
+        assertThat((Object) claims.getClaim("role")).isEqualTo("ADMIN");
+        assertThat(paramsCaptor.getValue().getJwsHeader().getAlgorithm().getName()).isEqualTo("HS256");
+    }
+
+    @Test
+    void staffLogin_wrongPassword_throwsUnauthorized() {
+        User admin = buildStaffUser(2L, "local:seed-admin-001", "admin@snidel.vn", UserRole.ADMIN, UserStatus.ACTIVE);
+        when(userRepository.findByEmail("admin@snidel.vn")).thenReturn(Optional.of(admin));
+        when(passwordEncoder.matches("WrongPassword", "$2a$10$stored-hash")).thenReturn(false);
+
+        assertThatThrownBy(() -> identityService.staffLogin("admin@snidel.vn", "WrongPassword"))
+                .isInstanceOf(UnauthorizedException.class)
+                .extracting(ex -> ((UnauthorizedException) ex).getCode())
+                .isEqualTo("INVALID_CREDENTIALS");
+        verify(staffJwtEncoder, never()).encode(any());
+    }
+
+    @Test
+    void staffLogin_customerRole_throwsForbiddenStaffOnly() {
+        User customer = buildStaffUser(3L, "uid-customer", "customer@example.com", UserRole.CUSTOMER, UserStatus.ACTIVE);
+        when(userRepository.findByEmail("customer@example.com")).thenReturn(Optional.of(customer));
+        when(passwordEncoder.matches("Customer@2026", "$2a$10$stored-hash")).thenReturn(true);
+
+        assertThatThrownBy(() -> identityService.staffLogin("customer@example.com", "Customer@2026"))
+                .isInstanceOf(ForbiddenException.class)
+                .extracting(ex -> ((ForbiddenException) ex).getCode())
+                .isEqualTo("STAFF_ONLY");
+        verify(staffJwtEncoder, never()).encode(any());
+    }
+
+    @Test
+    void staffLogin_lockedUser_throwsAccountLocked() {
+        User locked = buildStaffUser(4L, "local:seed-staff-001", "staff@snidel.vn", UserRole.STAFF, UserStatus.LOCKED);
+        when(userRepository.findByEmail("staff@snidel.vn")).thenReturn(Optional.of(locked));
+        when(passwordEncoder.matches("SnidelStaff@2026", "$2a$10$stored-hash")).thenReturn(true);
+
+        assertThatThrownBy(() -> identityService.staffLogin("staff@snidel.vn", "SnidelStaff@2026"))
+                .isInstanceOf(AccountLockedException.class);
+        verify(staffJwtEncoder, never()).encode(any());
     }
 }

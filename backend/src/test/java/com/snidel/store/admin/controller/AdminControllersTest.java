@@ -2,15 +2,20 @@ package com.snidel.store.admin.controller;
 
 import com.snidel.store.catalog.api.CatalogApi;
 import com.snidel.store.identity.api.IdentityApi;
+import com.snidel.store.identity.controller.StaffAuthController;
 import com.snidel.store.identity.domain.UserRole;
 import com.snidel.store.identity.domain.UserStatus;
+import com.snidel.store.identity.dto.response.StaffLoginResponse;
 import com.snidel.store.identity.dto.response.UserProfileResponse;
 import com.snidel.store.order.api.OrderApi;
 import com.snidel.store.order.dto.response.AdminStatsOverviewResponse;
 import com.snidel.store.shared.config.SecurityConfig;
 import com.snidel.store.shared.dto.PageMeta;
 import com.snidel.store.shared.dto.PageResponse;
+import com.snidel.store.shared.exception.AccountLockedException;
+import com.snidel.store.shared.exception.ForbiddenException;
 import com.snidel.store.shared.exception.GlobalExceptionHandler;
+import com.snidel.store.shared.exception.UnauthorizedException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -42,7 +47,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         AdminCatalogController.class,
         AdminOrderController.class,
         AdminUserController.class,
-        AdminStatsController.class
+        AdminStatsController.class,
+        StaffAuthController.class
 })
 @Import({SecurityConfig.class, GlobalExceptionHandler.class})
 @TestPropertySource(properties = {
@@ -108,14 +114,14 @@ class AdminControllersTest {
     void adminCreatesStaffUser_returns201Created() throws Exception {
         when(identityApi.adminCreateUser(
                 "uid-admin",
-                "uid-staff-new",
                 "staff@example.com",
                 "Nhân viên mới",
                 "0909123456",
+                "StaffPass@2026",
                 UserRole.STAFF
         )).thenReturn(new UserProfileResponse(
                 42L,
-                "uid-staff-new",
+                "local:generated-uid",
                 "staff@example.com",
                 "Nhân viên mới",
                 "0909123456",
@@ -130,15 +136,16 @@ class AdminControllersTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "firebaseUid": "uid-staff-new",
                                   "email": "staff@example.com",
                                   "fullName": "Nhân viên mới",
                                   "phone": "0909123456",
+                                  "password": "StaffPass@2026",
                                   "role": "STAFF"
                                 }
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.firebaseUid").value("local:generated-uid"))
                 .andExpect(jsonPath("$.email").value("staff@example.com"))
                 .andExpect(jsonPath("$.role").value("STAFF"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
@@ -148,9 +155,9 @@ class AdminControllersTest {
     void createUser_staffAndCustomerAreForbidden() throws Exception {
         String payload = """
                 {
-                  "firebaseUid": "uid-new",
                   "email": "new@example.com",
                   "fullName": "Người dùng mới",
+                  "password": "StaffPass@2026",
                   "role": "STAFF"
                 }
                 """;
@@ -179,9 +186,9 @@ class AdminControllersTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "firebaseUid": "uid-new",
                                   "email": "",
                                   "fullName": "Người dùng mới",
+                                  "password": "StaffPass@2026",
                                   "role": "STAFF"
                                 }
                                 """))
@@ -194,14 +201,132 @@ class AdminControllersTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "firebaseUid": "uid-new",
                                   "email": "new@example.com",
-                                  "fullName": "Người dùng mới"
+                                  "fullName": "Người dùng mới",
+                                  "password": "StaffPass@2026"
                                 }
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.field").value("role"));
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .with(jwt().jwt(j -> j.subject("uid-admin")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "new@example.com",
+                                  "fullName": "Người dùng mới",
+                                  "password": "123",
+                                  "role": "STAFF"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.field").value("password"));
+
+        verifyNoInteractions(identityApi);
+    }
+
+    @Test
+    void staffLogin_validCredentials_returns200WithoutBearerToken() throws Exception {
+        UserProfileResponse profile = new UserProfileResponse(
+                1L,
+                "local:seed-admin-001",
+                "admin@snidel.vn",
+                "Quản trị viên SNIDEL",
+                null,
+                null,
+                UserRole.ADMIN,
+                UserStatus.ACTIVE,
+                Instant.parse("2026-01-01T00:00:00Z")
+        );
+        when(identityApi.staffLogin("admin@snidel.vn", "SnidelAdmin@2026"))
+                .thenReturn(new StaffLoginResponse(
+                        "signed-staff-token",
+                        Instant.parse("2026-12-17T07:00:00Z"),
+                        profile
+                ));
+
+        mockMvc.perform(post("/api/v1/staff/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "admin@snidel.vn",
+                                  "password": "SnidelAdmin@2026"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("signed-staff-token"))
+                .andExpect(jsonPath("$.expiresAt").exists())
+                .andExpect(jsonPath("$.user.role").value("ADMIN"))
+                .andExpect(jsonPath("$.user.email").value("admin@snidel.vn"));
+    }
+
+    @Test
+    void staffLogin_invalidCredentials_returns401() throws Exception {
+        when(identityApi.staffLogin("admin@snidel.vn", "wrong-pass"))
+                .thenThrow(new UnauthorizedException("INVALID_CREDENTIALS", "Email hoặc mật khẩu không chính xác."));
+
+        mockMvc.perform(post("/api/v1/staff/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "admin@snidel.vn",
+                                  "password": "wrong-pass"
+                                }
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void staffLogin_customer_returns403StaffOnly() throws Exception {
+        when(identityApi.staffLogin("customer@example.com", "Customer@2026"))
+                .thenThrow(new ForbiddenException("STAFF_ONLY", "Chỉ nhân sự STAFF hoặc ADMIN được đăng nhập cổng quản trị."));
+
+        mockMvc.perform(post("/api/v1/staff/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "customer@example.com",
+                                  "password": "Customer@2026"
+                                }
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("STAFF_ONLY"));
+    }
+
+    @Test
+    void staffLogin_lockedAccount_returns423() throws Exception {
+        when(identityApi.staffLogin("staff@snidel.vn", "SnidelStaff@2026"))
+                .thenThrow(new AccountLockedException());
+
+        mockMvc.perform(post("/api/v1/staff/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "staff@snidel.vn",
+                                  "password": "SnidelStaff@2026"
+                                }
+                                """))
+                .andExpect(status().isLocked())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"));
+    }
+
+    @Test
+    void staffLogin_blankPassword_returns400() throws Exception {
+        mockMvc.perform(post("/api/v1/staff/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "admin@snidel.vn",
+                                  "password": ""
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.field").value("password"));
 
         verifyNoInteractions(identityApi);
     }

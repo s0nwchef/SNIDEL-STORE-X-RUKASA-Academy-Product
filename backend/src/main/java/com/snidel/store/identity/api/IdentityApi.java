@@ -2,6 +2,7 @@ package com.snidel.store.identity.api;
 
 import com.snidel.store.identity.domain.UserRole;
 import com.snidel.store.identity.domain.UserStatus;
+import com.snidel.store.identity.dto.response.StaffLoginResponse;
 import com.snidel.store.identity.dto.response.UserProfileResponse;
 import com.snidel.store.shared.dto.PageResponse;
 
@@ -19,10 +20,12 @@ public interface IdentityApi {
 
     UserProfileResponse adminCreateUser(
             String actorFirebaseUid,
-            String firebaseUid,
             String email,
             String fullName,
             String phone,
+            String password,
             UserRole role
     );
+
+    StaffLoginResponse staffLogin(String email, String password);
 }

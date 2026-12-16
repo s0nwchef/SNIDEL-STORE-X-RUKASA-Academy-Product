@@ -50,6 +50,9 @@ public class User {
     @Column(name = "avatar_url", length = 500)
     private String avatarUrl;
 
+    @Column(name = "password_hash", length = 255)
+    private String passwordHash;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "role", nullable = false, length = 20)
     private UserRole role = UserRole.CUSTOMER;
@@ -73,6 +76,7 @@ public class User {
             String fullName,
             String phone,
             String avatarUrl,
+            String passwordHash,
             UserRole role,
             UserStatus status
     ) {
@@ -81,6 +85,7 @@ public class User {
         this.fullName = fullName;
         this.phone = phone;
         this.avatarUrl = avatarUrl;
+        this.passwordHash = passwordHash;
         this.role = role != null ? role : UserRole.CUSTOMER;
         this.status = status != null ? status : UserStatus.ACTIVE;
     }

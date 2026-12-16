@@ -9,16 +9,19 @@ import com.snidel.store.identity.dto.request.AuthSyncRequest;
 import com.snidel.store.identity.dto.request.UpdateProfileRequest;
 import com.snidel.store.identity.dto.request.UpsertAddressRequest;
 import com.snidel.store.identity.dto.response.AddressResponse;
+import com.snidel.store.identity.dto.response.StaffLoginResponse;
 import com.snidel.store.identity.dto.response.UserProfileResponse;
 import com.snidel.store.identity.entity.User;
 import com.snidel.store.identity.entity.UserAddress;
 import com.snidel.store.identity.repository.UserAddressRepository;
 import com.snidel.store.identity.repository.UserRepository;
+import com.snidel.store.shared.config.StaffJwtProperties;
 import com.snidel.store.shared.dto.PageResponse;
 import com.snidel.store.shared.event.UserSyncedEvent;
 import com.snidel.store.shared.exception.AccountLockedException;
 import com.snidel.store.shared.exception.BadRequestException;
 import com.snidel.store.shared.exception.ConflictException;
+import com.snidel.store.shared.exception.ForbiddenException;
 import com.snidel.store.shared.exception.NotFoundException;
 import com.snidel.store.shared.exception.UnauthorizedException;
 import com.snidel.store.shared.security.UserAuthSnapshot;
@@ -27,22 +30,36 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class IdentityService implements IdentityApi, UserAuthorityProvider {
 
+    private static final String STAFF_JWT_ISSUER = "snidel-staff-auth";
+
     private final UserRepository userRepository;
     private final UserAddressRepository addressRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtEncoder staffJwtEncoder;
+    private final StaffJwtProperties staffJwtProperties;
 
     @Transactional
     public UserProfileResponse syncUser(Jwt jwt, AuthSyncRequest request) {
@@ -221,10 +238,10 @@ public class IdentityService implements IdentityApi, UserAuthorityProvider {
     @Transactional
     public UserProfileResponse adminCreateUser(
             String actorFirebaseUid,
-            String firebaseUid,
             String email,
             String fullName,
             String phone,
+            String password,
             UserRole role
     ) {
         loadActiveUser(actorFirebaseUid);
@@ -237,18 +254,10 @@ public class IdentityService implements IdentityApi, UserAuthorityProvider {
             );
         }
 
-        String normalizedUid = firebaseUid.trim();
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
         String normalizedFullName = fullName.trim();
         String normalizedPhone = normalizeBlank(phone);
 
-        if (userRepository.findByFirebaseUid(normalizedUid).isPresent()) {
-            throw new ConflictException(
-                    "FIREBASE_UID_CONFLICT",
-                    "UID Firebase đã tồn tại trong hệ thống.",
-                    "firebaseUid"
-            );
-        }
         if (userRepository.findByEmail(normalizedEmail).isPresent()) {
             throw new ConflictException(
                     "EMAIL_CONFLICT",
@@ -258,14 +267,61 @@ public class IdentityService implements IdentityApi, UserAuthorityProvider {
         }
 
         User created = User.builder()
-                .firebaseUid(normalizedUid)
+                .firebaseUid("local:" + UUID.randomUUID())
                 .email(normalizedEmail)
                 .fullName(normalizedFullName)
                 .phone(normalizedPhone)
+                .passwordHash(passwordEncoder.encode(password))
                 .role(role)
                 .status(UserStatus.ACTIVE)
                 .build();
         return UserProfileResponse.from(userRepository.save(created));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public StaffLoginResponse staffLogin(String email, String password) {
+        String normalizedEmail = email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+        User user = normalizedEmail == null
+                ? null
+                : userRepository.findByEmail(normalizedEmail).orElse(null);
+
+        if (user == null
+                || user.getPasswordHash() == null
+                || password == null
+                || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            throw new UnauthorizedException(
+                    "INVALID_CREDENTIALS",
+                    "Email hoặc mật khẩu không chính xác."
+            );
+        }
+        if (user.getRole() != UserRole.STAFF && user.getRole() != UserRole.ADMIN) {
+            throw new ForbiddenException(
+                    "STAFF_ONLY",
+                    "Chỉ nhân sự STAFF hoặc ADMIN được đăng nhập cổng quản trị."
+            );
+        }
+        if (user.getStatus() == UserStatus.LOCKED) {
+            throw new AccountLockedException();
+        }
+
+        Instant issuedAt = Instant.now();
+        Instant expiresAt = issuedAt.plus(staffJwtProperties.expirationHours(), ChronoUnit.HOURS);
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(STAFF_JWT_ISSUER)
+                .subject(user.getFirebaseUid())
+                .issuedAt(issuedAt)
+                .expiresAt(expiresAt)
+                .claim("role", user.getRole().name())
+                .build();
+        Jwt token = staffJwtEncoder.encode(JwtEncoderParameters.from(header, claims));
+
+        return new StaffLoginResponse(
+                token.getTokenValue(),
+                expiresAt,
+                UserProfileResponse.from(user)
+        );
     }
 
     private User loadActiveUser(String firebaseUid) {
